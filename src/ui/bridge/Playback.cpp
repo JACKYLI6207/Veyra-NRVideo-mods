@@ -4,10 +4,18 @@
 
 #include <regex>
 #include "veyra/pipeline/NrReuse.h"
+#include "veyra/ui/NetworkHistory.h"
 
 namespace veyra::ui {
 // --- playback ---------------------------------------------------------------
-QString QmlPlayerBridge::statusText() const { return uiText(impl_->snapshot.status); }
+QString QmlPlayerBridge::statusText() const {
+    const auto& snapshot = impl_->snapshot;
+    if (snapshot.captureDriverWaitMs) {
+        return tr("采集卡驱动响应缓慢（已等待 %1 秒）。可以停止采集或退出 Veyra。")
+            .arg(snapshot.captureDriverWaitMs / 1000);
+    }
+    return uiText(snapshot.status);
+}
 bool QmlPlayerBridge::running() const { return impl_->snapshot.running; }
 bool QmlPlayerBridge::paused() const { return impl_->snapshot.transport == engine::TransportState::Paused; }
 bool QmlPlayerBridge::failed() const { return impl_->snapshot.failed; }
@@ -15,6 +23,7 @@ bool QmlPlayerBridge::isImage() const { return impl_->snapshot.image; }
 bool QmlPlayerBridge::isCapture() const { return impl_->snapshot.capture; }
 bool QmlPlayerBridge::hasSource() const { return impl_->snapshot.running || impl_->snapshot.image; }
 bool QmlPlayerBridge::openingSource() const { return impl_->openingSource; }
+bool QmlPlayerBridge::captureEnhancementLoading() const { return impl_->snapshot.captureEnhancementLoading && !impl_->snapshot.failed; }
 double QmlPlayerBridge::position() const { return impl_->snapshot.position; }
 double QmlPlayerBridge::duration() const { return impl_->snapshot.duration; }
 double QmlPlayerBridge::progress() const {
@@ -81,7 +90,6 @@ void QmlPlayerBridge::rotatePictureClockwise() {
     // An in-progress protection selection uses the previous coordinate system.
     beginProtectionDraw(QString());
     tickSubtitles();
-    if(gameMode()){updateGameGeometry();updateGameMode();emit gameModeChanged();}
     veyra::log::info("ui-rotation",std::format("session={} clockwise={}",impl_->snapshot.sessionId,previewRotation()));
     emit compareChanged();
 }
@@ -177,7 +185,12 @@ bool QmlPlayerBridge::fgActive() const { return impl_->snapshot.fgActive; }
 bool QmlPlayerBridge::captureRecovering() const { return impl_->snapshot.captureRecovering; }
 double QmlPlayerBridge::captureFps() const { return impl_->snapshot.captureFps; }
 double QmlPlayerBridge::captureDropped() const { return double(impl_->snapshot.captureDropped); }
-QString QmlPlayerBridge::backendWarning() const { return uiText(impl_->snapshot.backendWarning); }
+QString QmlPlayerBridge::backendWarning() const {
+    const auto& snapshot=impl_->snapshot;
+    if(snapshot.running&&snapshot.nrPreparing&&snapshot.backendWarning.empty())
+        return tr("正在准备 RX 7000 NR，当前显示未应用 NR 的画面。");
+    return uiText(snapshot.backendWarning);
+}
 
 // --- commands ---------------------------------------------------------------
 void QmlPlayerBridge::openFileDialog() {
@@ -216,7 +229,8 @@ void QmlPlayerBridge::tickPlaylist() {
     const auto& s = impl_->snapshot;
     using T = engine::TransportState;
     if (!impl_->playlistSession) return;
-    if (!impl_->liveKind.isEmpty() || utf8Of(impl_->sourceLabel) != impl_->playlistPath) {
+    const bool network = impl_->liveKind == QLatin1String("url");
+    if (!network && (!impl_->liveKind.isEmpty() || utf8Of(impl_->sourceLabel) != impl_->playlistPath)) {
         impl_->playlistSession = 0; impl_->playlist->setPlayback({}, {}); return;
     }
     if (s.sessionId != impl_->playlistSession) return; // Ignore old session snapshots after open.
@@ -231,6 +245,19 @@ void QmlPlayerBridge::tickPlaylist() {
     default: break;
     }
     impl_->playlist->setPlayback(impl_->playlistPath, state);
+    if (network) {
+        if (!s.failed && s.metrics.flow.counters.realPresented > 0 && impl_->networkHistorySession != s.sessionId) {
+            impl_->networkHistorySession = s.sessionId;
+            if (const auto address = ProtectedNetworkAddress::protect(impl_->sourceLabel)) {
+                impl_->facade.noteRecentNetwork(*address);
+                impl_->playlist->noteNetworkAddress(*address);
+                emit recentFilesChanged();
+            } else {
+                veyra::log::warn("playlist", "network playback address could not be protected");
+            }
+        }
+        return; // Network playback never triggers local automatic advance.
+    }
     if (s.transport != T::Ended || s.failed || s.image || impl_->openingSource ||
         impl_->playlistCompletedSession == s.sessionId) return;
     impl_->playlistCompletedSession = s.sessionId;
@@ -244,16 +271,29 @@ void QmlPlayerBridge::tickPlaylist() {
     });
 }
 
-void QmlPlayerBridge::openPath(const QString& path) {
-    if (path.isEmpty()) return;
+bool QmlPlayerBridge::acceptSourceRequest(bool startupFullscreen) {
+    if (startupFullscreen) return impl_->startupFullscreen.awaitingSession();
+    impl_->startupFullscreen.cancel();
+    return true;
+}
+
+void QmlPlayerBridge::bindOpeningSession(bool startupFullscreen) {
+    impl_->openingSessionId = impl_->engine.snapshot().sessionId;
+    if (startupFullscreen) impl_->startupFullscreen.bind(impl_->openingSessionId);
+}
+
+void QmlPlayerBridge::openPath(const QString& path) { openPath(path, false); }
+
+void QmlPlayerBridge::openPath(const QString& path, bool startupFullscreen) {
+    if (path.isEmpty() || !acceptSourceRequest(startupFullscreen)) return;
+    const std::wstring wide = wideOf(path);
+    const bool network=media::networkMediaInput(wide);
+    if (!network && QFileInfo(path).isDir()) {
+        impl_->playlist->addPaths({path}); emit playlistRequested(); return;
+    }
     impl_->screenCropPreview = false;
     endExclusionMove(false);
     impl_->exclusionSelected=-1;
-    flushHdrMemory();impl_->hdrTitleApplied.clear();
-    const bool network=media::networkMediaInput(wideOf(path));
-    if (QFileInfo(path).isDir()) {
-        impl_->playlist->addPaths({path}); emit playlistRequested(); return;
-    }
     if (!network&&PlaylistModel::supported(path) && !impl_->playlist->containsPath(path)) impl_->playlist->addPaths({path});
     impl_->playlistPath = path;
     impl_->playlist->setPlayback(path, QStringLiteral("opening"));
@@ -266,7 +306,6 @@ void QmlPlayerBridge::openPath(const QString& path) {
     emit mediaOpenRequested();
     impl_->openingSource = true;
     impl_->openingSessionId = 0;
-    const std::wstring wide = wideOf(path);
     impl_->sourceLabel = wide;
     impl_->liveKind.clear();
     impl_->liveLabel.clear();
@@ -274,8 +313,10 @@ void QmlPlayerBridge::openPath(const QString& path) {
     ++impl_->thumbnailGeneration;
     emit thumbnailSourceChanged(network?QString():path);
     emit thumbnailGenerationChanged();
-    if(!network)impl_->facade.noteRecentFile(wide);
-    emit recentFilesChanged();
+    if (!network) {
+        impl_->facade.noteRecentFile(wide);
+        emit recentFilesChanged();
+    }
     // Switch to a page with a video area, then settle the native window's
     // geometry, and only then open. The presenter samples the window's client
     // size once at initialisation; opening before that point is what produced a
@@ -295,14 +336,14 @@ void QmlPlayerBridge::openPath(const QString& path) {
     options.network.timeshiftSeconds=impl_->prefInt("networkTimeshift",0);
     options.network.corrupt=media::corruptPolicyFromId(impl_->prefString("networkCorrupt").toStdString());
     impl_->engine.open(impl_->videoWindow, wide, options);
-    impl_->openingSessionId = impl_->engine.snapshot().sessionId;
-    impl_->playlistSession = network?0:impl_->openingSessionId;
+    bindOpeningSession(startupFullscreen);
+    impl_->playlistSession = impl_->openingSessionId;
     impl_->resumeSession = 0;
-    if ((impl_->prefBool("rememberPosition", true)||impl_->prefBool("autoResume",false))) {
+    if (!network && (impl_->prefBool("rememberPosition", true) || impl_->prefBool("autoResume", false))) {
         const auto saved = impl_->prefs.value("positions").toMap().value(path).toMap();
         if (!saved.isEmpty()) { impl_->resumeSession = impl_->openingSessionId; impl_->resumeAt = saved.value("at").toDouble(); }
     }
-    refreshSubtitles(network?std::wstring():wide);
+    refreshSubtitles(network ? std::wstring{} : wide);
 }
 
 bool QmlPlayerBridge::deinterlaceAvailable() const { return media::FFmpegDeinterlacer::available(); }
@@ -396,6 +437,7 @@ void QmlPlayerBridge::togglePlayPause() {
     veyra::log::info("ui-transport", pause ? "pause" : "resume");
 }
 void QmlPlayerBridge::stopPlayback() {
+    impl_->startupFullscreen.cancel();
     impl_->screenCropPreview = false;
     flushHdrMemory();
     impl_->playlistSession = 0;
@@ -447,11 +489,15 @@ void QmlPlayerBridge::stepFrame(int direction) {
     impl_->engine.seek(std::max(0.0, impl_->snapshot.position + (direction > 0 ? 1.0 / 60.0 : -1.0 / 60.0)));
 }
 
-void QmlPlayerBridge::takeScreenshot() {
-    if (!hasSource()) { emit notice(tr("没有正在播放的画面，无法截图"), true); return; }
-    if(!impl_->pendingScreenshot.isEmpty()||!impl_->pendingFrameExport.isEmpty()||imageBatchActive()){emit notice(tr("请等待当前图片导出完成"),true);return;}
+bool QmlPlayerBridge::screenshotBusy() const {
+    return !impl_->pendingScreenshot.isEmpty() || !impl_->pendingFrameExport.isEmpty() || imageBatchActive();
+}
+
+bool QmlPlayerBridge::takeScreenshot() {
+    if (!hasSource()) { emit notice(tr("没有正在播放的画面，无法截图"), true); return false; }
+    if (screenshotBusy()) { emit notice(tr("请等待当前图片导出完成"), true); return false; }
     const QString folder = screenshotDirectory();
-    if (!QDir().mkpath(folder)) { emit notice(tr("截图目录不可用：%1").arg(folder), true); return; }
+    if (!QDir().mkpath(folder)) { emit notice(tr("截图目录不可用：%1").arg(folder), true); return false; }
     const QString name = QStringLiteral("veyra-%1.png")
                              .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz")));
     const QString path = QDir(folder).filePath(name);
@@ -461,6 +507,7 @@ void QmlPlayerBridge::takeScreenshot() {
     impl_->lastScreenshot.clear();
     veyra::log::info("ui-screenshot", "requested path=" + path.toStdString());
     emit preferencesChanged();
+    return true;
 }
 
 // ---- network / server playback (#48) ------------------------------------------------

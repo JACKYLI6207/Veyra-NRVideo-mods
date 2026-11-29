@@ -13,6 +13,7 @@ QString QmlPlayerBridge::fgBackendName() const {
     case engine::FrameGenerationBackend::Vfg:return QStringLiteral("vfg");
     case engine::FrameGenerationBackend::Anr:return QStringLiteral("anr");
     case engine::FrameGenerationBackend::AmdFrc:return QStringLiteral("amdfrc");
+    case engine::FrameGenerationBackend::Rife:return QStringLiteral("rife");
     }
     return {};
 }
@@ -24,14 +25,17 @@ QVariantList QmlPlayerBridge::fgBackendChoices() const {
         QVariantMap{{"id","fsr3"},{"label",tr("FSR 3.1 · 2X")}},
         QVariantMap{{"id","fsr4"},{"label",tr("FSR 4 ML · RX 9000")}},
         QVariantMap{{"id","amdfrc"},{"label",tr("AMD FRC · 视频补帧 · 2X")}},
+        QVariantMap{{"id","rife"},{"label",tr("RIFE · AI 视频补帧 · 2X / 3X")}},
         QVariantMap{{"id","vfg"},{"label",tr("NVIDIA VFG 👑（顶级补帧质量） · RTX 30（实验）/ 40 / 50")},{"gold",true}}
     };
     const auto caps = effectCapabilities();
     for (auto& choice : choices) {
         auto row = choice.toMap();
         const auto cap = caps.value(row.value("id").toString()).toMap();
-        row["disabled"] = !cap.value("available").toBool();
-        row["note"] = cap.value("reason");
+        const bool downloadable = cap.value("downloadable").toBool();
+        row["download"] = downloadable;
+        row["disabled"] = !cap.value("available").toBool() && !downloadable;
+        row["note"] = downloadable ? tr("点击从 Apex Compute 下载并启用（约 4.1 MB）") : cap.value("reason");
         choice = row;
     }
     return choices;
@@ -47,17 +51,23 @@ QString QmlPlayerBridge::fgProviderText() const {
     }
     if(engine::fsrFrameGeneration(s.applied.frameGenerationBackend)&&s.applied.multiplier>1&&!s.fsrProviderVersion.empty())
         return tr("实际运行：FSR %1 · 2X").arg(QString::fromStdString(s.fsrProviderVersion));
+    if(fgBackendName()==QLatin1String("rife"))return tr("RIFE 4.26（3X 用 4.22 lite）AI 视频补帧，经 DirectML 在任意 DirectX 12 显卡上运行，只用前后两帧画面；比 AMD FRC 清晰，但 GPU 占用更高、延迟略高");
     if(fgBackendName()==QLatin1String("amdfrc"))return tr("AMD 驱动自带的视频补帧（AMF FRC），只用前后两帧画面估算运动，固定 2X");
     if(fgBackendName()==QLatin1String("fsr4"))return tr("FSR 4 ML 需要支持的 RX 9000 和驱动，不可用时自动改用 FSR 3.1；尚未在 RX 9000 实卡上验证");
     if(fgBackendName()==QLatin1String("fsr3"))return tr("FSR 3.1 跨厂商补帧 · 最高 2X");
-    if(fgBackendName()==QLatin1String("xess"))
+    if(fgBackendName()==QLatin1String("xess")){
+        if(s.xessIntelNative)
+            return s.xessMaxInterpolatedFrames>0?tr("Intel XeSS 原生补帧 · 最高 %1X").arg(fgMaxMultiplier()):
+                tr("Intel XeSS 原生补帧 · 启用后检测支持的倍率");
         return fgMaxMultiplier()<4?tr("当前 XeSS 模块未匹配 3X / 4X 解锁版本；2X 可用，请在组件页核对版本"):
             tr("2X 为原生路径，3X / 4X 为实验解锁；失败原因见诊断");
+    }
     return tr("NVIDIA RTX 补帧；倍率以运行库实际能力为准");
 }
 // XeSS ceiling (SettingsWindow): 4X with the audited unlock provider, else 2X,
 // or a running session's reported interpolation count above 2X.
 int xessCeiling(const engine::PlayerSnapshot& s) {
+    if(s.xessIntelNative)return std::clamp(s.xessMaxInterpolatedFrames+1,2,4);
     static const bool audited = gfx::XessMfgUnlock::providerIsAudited(
         (runtime::localDataDirectory() / L"intel" / L"experimental" / L"libxess_fg.dll").wstring());
     int cap = audited ? 4 : 2;
@@ -71,8 +81,9 @@ int xessCeiling(const engine::PlayerSnapshot& s) {
     return std::max(cap, seen);
 }
 void QmlPlayerBridge::setFgBackendName(const QString& value) {
-    if(value!=QLatin1String("anr")&&value!=QLatin1String("dlss")&&value!=QLatin1String("xess")&&value!=QLatin1String("fsr3")&&value!=QLatin1String("fsr4")&&value!=QLatin1String("vfg")&&value!=QLatin1String("amdfrc")){emit notice(tr("未知补帧后端"),true);return;}
+    if(value!=QLatin1String("anr")&&value!=QLatin1String("dlss")&&value!=QLatin1String("xess")&&value!=QLatin1String("fsr3")&&value!=QLatin1String("fsr4")&&value!=QLatin1String("vfg")&&value!=QLatin1String("amdfrc")&&value!=QLatin1String("rife")){emit notice(tr("未知补帧后端"),true);return;}
     const auto availability = effectCapabilities().value(value).toMap();
+    if (availability.value("downloadable").toBool()) { downloadAnr(); return; }
     if (!availability.value("available").toBool()) { emit notice(availability.value("reason").toString(), true); emit settingsChanged(); return; }
     auto s = settings();
     const auto want = value == QLatin1String("anr") ? engine::FrameGenerationBackend::Anr
@@ -81,6 +92,7 @@ void QmlPlayerBridge::setFgBackendName(const QString& value) {
                     : value == QLatin1String("fsr4") ? engine::FrameGenerationBackend::Fsr4
                     : value == QLatin1String("vfg") ? engine::FrameGenerationBackend::Vfg
                     : value == QLatin1String("amdfrc") ? engine::FrameGenerationBackend::AmdFrc
+                    : value == QLatin1String("rife") ? engine::FrameGenerationBackend::Rife
                     : engine::FrameGenerationBackend::Dlss;
     if (s.frameGenerationBackend == want) return;
     if(want==engine::FrameGenerationBackend::Vfg&&(!vfgHardwarePossible()||!pipeline::VfgBackend::runtimeAvailable(runtime::localRuntimeDirectory().wstring()))){
@@ -98,7 +110,7 @@ void QmlPlayerBridge::setFgBackendName(const QString& value) {
     auto& chain = impl_->chain;
     const auto beforeMultiplier = chain.fgMultiplier;
     const int cap = want == engine::FrameGenerationBackend::XeSS ? xessCeiling(impl_->snapshot)
-                  : engine::twoXFrameGeneration(want) ? 2 : want==engine::FrameGenerationBackend::Vfg?8:6;
+                  : engine::twoXFrameGeneration(want) ? 2 : want==engine::FrameGenerationBackend::Rife ? 3 : want==engine::FrameGenerationBackend::Vfg?8:6;
     chain.fgMultiplier=normalizeFgMultiplier(chain.fgMultiplier,want,uint32_t(cap));
     const bool clamped = chain.fgMultiplier != beforeMultiplier;
     if(!impl_->commit(s)){
@@ -121,6 +133,7 @@ int QmlPlayerBridge::fgMaxMultiplier() const {
         return s.applied.frameGenerationBackend==engine::FrameGenerationBackend::Anr&&s.fgCapabilityKnown&&s.fgMultiFrameMax>0?std::clamp(s.fgMultiFrameMax+1,2,6):6;
     if(settings().frameGenerationBackend==engine::FrameGenerationBackend::Vfg)return 8;
     if(engine::twoXFrameGeneration(settings().frameGenerationBackend))return 2;
+    if(settings().frameGenerationBackend==engine::FrameGenerationBackend::Rife)return 3;
     if (settings().frameGenerationBackend == engine::FrameGenerationBackend::XeSS)
         return xessCeiling(s);
     if (s.fgCapabilityKnown && s.fgMultiFrameMax > 0) return std::clamp(s.fgMultiFrameMax + 1, 2, 6);
@@ -269,6 +282,19 @@ void QmlPlayerBridge::setPacingRepair(bool value) {
     if (!impl_->savePrefs()) veyra::log::warn("ui-prefs", "frame pacing repair not saved");
     emit settingsChanged();
 }
+bool QmlPlayerBridge::hudAllEffects() const { return settings().hudAllEffects; }
+void QmlPlayerBridge::setHudAllEffects(bool value) {
+    auto s = settings();
+    if (s.hudAllEffects == value) return;
+    const bool enableTextLock = value && !s.hudLock && !s.dynamicHud && !s.subtitleHold && s.hudProtect == engine::HudProtectMode::Off;
+    if (enableTextLock) s.hudLock = true;
+    s.hudAllEffects = value;
+    if (!impl_->commit(std::move(s))) { emit notice(tr("无法应用 HUD 全效果剔除"), true); return; }
+    impl_->prefs[QStringLiteral("hudAllEffects")] = value;
+    if (enableTextLock) impl_->prefs[QStringLiteral("hudLock")] = true;
+    if (!impl_->savePrefs()) veyra::log::warn("ui-prefs", "HUD effect scope not saved");
+    emit settingsChanged();
+}
 bool QmlPlayerBridge::hudLock() const { return settings().hudLock; }
 void QmlPlayerBridge::setHudLock(bool value) {
     auto s = settings();
@@ -277,6 +303,45 @@ void QmlPlayerBridge::setHudLock(bool value) {
     if (!impl_->commit(std::move(s))) { emit notice(tr("引擎未接受 HUD 自动锁定，原设置保留"), true); return; }
     impl_->prefs[QStringLiteral("hudLock")] = value;
     if (!impl_->savePrefs()) veyra::log::warn("ui-prefs", "HUD lock not saved");
+    emit settingsChanged();
+}
+int QmlPlayerBridge::hudProtect() const { return int(settings().hudProtect); }
+void QmlPlayerBridge::setHudProtect(int value) {
+    if(value<0||value>int(engine::HudProtectMode::Regions))return;
+    auto s=settings();
+    const auto mode=engine::HudProtectMode(value);
+    if(s.hudProtect==mode)return;
+    s.hudProtect=mode;
+    if(!impl_->commit(std::move(s))){emit settingsChanged();return;}
+    if(mode!=engine::HudProtectMode::Regions){
+        endExclusionMove(false);
+        impl_->exclusionSelected=-1;
+        if(impl_->protHud)beginProtectionDraw({});
+    }
+    impl_->prefs[QStringLiteral("hudProtect")]=value;
+    if(!impl_->savePrefs())veyra::log::warn("ui-prefs","HUD protection not saved");
+    emit settingsChanged();
+    emit protectionChanged();
+    updateMaskOverlay();
+}
+bool QmlPlayerBridge::subtitleHold() const { return settings().subtitleHold; }
+void QmlPlayerBridge::setSubtitleHold(bool value) {
+    auto s = settings();
+    if (s.subtitleHold == value) return;
+    s.subtitleHold = value;
+    if (!impl_->commit(std::move(s))) { emit notice(tr("字幕保护设置未生效"), true); return; }
+    impl_->prefs[QStringLiteral("subtitleHold")] = value;
+    if (!impl_->savePrefs()) veyra::log::warn("ui-prefs", "subtitle hold setting not saved");
+    emit settingsChanged();
+}
+bool QmlPlayerBridge::dynamicHud() const { return settings().dynamicHud; }
+void QmlPlayerBridge::setDynamicHud(bool value) {
+    auto s = settings();
+    if (s.dynamicHud == value) return;
+    s.dynamicHud = value;
+    if (!impl_->commit(std::move(s))) { emit notice(tr("动态 HUD 保护设置未生效"), true); return; }
+    impl_->prefs[QStringLiteral("dynamicHud")] = value;
+    if (!impl_->savePrefs()) veyra::log::warn("ui-prefs", "dynamic HUD setting not saved");
     emit settingsChanged();
 }
 bool QmlPlayerBridge::dlssgLiteAvailable() const {
@@ -292,7 +357,7 @@ QString QmlPlayerBridge::dlssgLiteHint() const {
 }
 int QmlPlayerBridge::contentRate() const { return int(engine::currentContentRate(settings().content)); }
 void QmlPlayerBridge::setContentRate(int value) {
-    if (value < 0 || value > int(engine::ContentRate::Capture60To30)) return;
+    if (!engine::validContentRate(static_cast<engine::ContentRate>(value))) return;
     value=int(engine::currentContentRate(static_cast<engine::ContentRate>(value)));
     auto s = settings();
     if (int(s.content) == value) return;
@@ -311,14 +376,6 @@ void QmlPlayerBridge::setPresentationFullscreen(bool value) {
     impl_->presentation.fullscreen=value;
     impl_->engine.requestPresentation(impl_->presentation);
     emit presentationChanged();
-    // QML's visibility notification runs inside Qt's fullscreen transition.
-    // Let Qt finish its activation request before applying no-focus/through
-    // flags and handing the foreground to the game. One queued transition,
-    // without changing polling or presentation cadence.
-    if(value&&gameMode()) QMetaObject::invokeMethod(this,[this]{
-        if(impl_->presentation.fullscreen)updateGameMode();
-    },Qt::QueuedConnection);
-    else updateGameMode();
 }
 double QmlPlayerBridge::previewAspect() const {
     const int mode=impl_->screenFillActive?2:impl_->aspectMode;
@@ -373,12 +430,12 @@ QString QmlPlayerBridge::vrrHintText(int level) const {
     // can do VRR even if the driver setting is still off.
     const bool on = impl_->presentation.variableRefresh, running = impl_->snapshot.running;
     switch (level) {
-    case 0: return tr("无法检测屏幕是否支持（目前只支持 NVIDIA 显卡）");
+    case 0: return tr("无法检测屏幕是否支持（目前只支持 NVIDIA 和 AMD 显卡）");
     case 1: return tr("当前屏幕不支持可变刷新");
     case 2: return tr("屏幕支持可变刷新，但当前显示模式不可用；请检查连接、刷新率及驱动设置");
     case 3:
         if (!on) return tr("屏幕跟着画面刷新：不撕裂，也几乎不用等刷新");
-        return running ? tr("已请求可变刷新，驱动尚未确认生效；可检查窗口/全屏 G-SYNC 设置，当前状态不代表驱动已关闭")
+        return running ? tr("已请求可变刷新，驱动尚未确认生效（AMD 驱动不报告是否生效，可看显示器菜单中的刷新率）；可检查窗口/全屏 G-SYNC 或 FreeSync 设置，当前状态不代表驱动已关闭")
                        : tr("已开启，将在播放时请求可变刷新；是否生效以驱动报告为准");
     default: return on ? tr("生效中：屏幕跟着画面刷新") : tr("屏幕正处于可变刷新（驱动已开启）");
     }
@@ -413,167 +470,5 @@ void QmlPlayerBridge::applyPresentation() {
     emit perfChanged();
 }
 
-
-namespace {
-double fgAutoTargetRate(const engine::PresentationSettings& effective,
-                               const engine::PresentationSettings& requested,
-                               double reportedRefreshHz) {
-    // 引擎解析过的有效值优先（跟随显示器时那里已经是真实 Hz）。
-    if (effective.outputRate == engine::OutputRateMode::Custom ||
-        effective.outputRate == engine::OutputRateMode::FollowDisplay)
-        return effective.customFps;
-    // 打开片源之前引擎还没解析过，用待下发的请求值。
-    if (requested.outputRate == engine::OutputRateMode::Custom)
-        return requested.customFps;
-    if (requested.outputRate == engine::OutputRateMode::FollowDisplay)
-        return requested.customFps > 0.01 ? requested.customFps : reportedRefreshHz;
-    // 两处都说「关闭」：按显示器实际刷新率算。
-    return reportedRefreshHz;
-}
-} // namespace
-
-void QmlPlayerBridge::maybeApplyFgAutoMultiplier() {
-    const auto& s = impl_->snapshot;
-    if (!s.running || s.sessionId == 0) return;
-    // 本会话已经决定过：不再动。会话号变化才重新算。
-    if (impl_->fgAutoSession == s.sessionId) return;
-    if (!impl_->chain.fgAutoMultiplier) { impl_->fgAutoSession = s.sessionId; return; }
-    const auto backend = settings().frameGenerationBackend;
-    if (!fgAutoMultiplierAvailable()) { impl_->fgAutoSession = s.sessionId; return; }
-    // 补帧节点不存在才放弃；节点存在但被关着必须继续决策 —— 上一个片源可能按规则
-    // 把补帧关掉了（源帧率超过上限），下一个低帧率片源要能重新打开它。
-    const auto* node = impl_->chain.firstOf(engine::EffectType::FrameGeneration);
-    if (!node) { impl_->fgAutoSession = s.sessionId; return; }
-
-    // 目标帧率：输出上限为自定义/跟随显示器时用它的值；关闭时用显示器实际刷新率，
-    // 自动选倍数照常工作（用户 2026-10-24 要求）。
-    const double targetFps = fgAutoTargetRate(s.presentationEffective, s.presentationEffective,
-                                              s.displayFgRefreshHz);
-    if (!(targetFps > 0.01)) {
-        // 显示器刷新率也没拿到：下一帧再试（不擅自改设置）。
-        veyra::log::info("fg-auto", std::format("waiting for a target rate cap={} refresh={:.3f}",
-            int(s.presentationEffective.outputRate), s.displayFgRefreshHz));
-        return;
-    }
-    const double sourceFps = s.nominalSourceFps;
-    if (!(sourceFps > 0.01)) {
-        // 源帧率还没就绪：下一帧再试。
-        veyra::log::info("fg-auto", std::format("waiting for source rate target={:.3f}", targetFps));
-        return;
-    }
-
-    impl_->fgAutoSession = s.sessionId;
-    const int before = fgMultiplier();
-    const uint64_t session = s.sessionId;
-
-    // 源帧率高于/等于输出上限：补了也显示不出来，关闭补帧。
-    if (sourceFps >= targetFps / engine::kDisplayFgFitTolerance) {
-        veyra::log::info("fg-auto", std::format("session={} backend={} source={:.3f} target={:.3f} chosen=off previous={} (source at/above the cap: frame generation off)",
-            session, engine::frameGenerationBackendName(backend), sourceFps, targetFps, before));
-        QTimer::singleShot(0, this, [this, session] {
-            if (impl_->snapshot.sessionId != session) return;
-            if (!impl_->chain.fgAutoMultiplier) return;
-            veyra::log::info("fg-auto", std::format("turning frame generation off session={}", session));
-            applyFgMultiplier(1);
-        });
-        return;
-    }
-
-    // 源帧率低于上限：按公式挑档，让它刚好打满上限。
-    const unsigned ceiling = unsigned(std::clamp(fgMaxMultiplier(), 2, 8));
-    const unsigned wanted = engine::displayFgAutoMultiplier(backend, sourceFps, targetFps, ceiling);
-    if (wanted == 0) {
-        veyra::log::info("fg-auto", std::format("no usable step backend={} source={:.3f} target={:.3f} ceiling={} (multiplier kept)",
-            engine::frameGenerationBackendName(backend), sourceFps, targetFps, ceiling));
-        return;
-    }
-    const int target = int(wanted);
-    veyra::log::info("fg-auto", std::format("session={} backend={} source={:.3f} target={:.3f} ceiling={} chosen={} previous={}",
-        session, engine::frameGenerationBackendName(backend), sourceFps, targetFps, ceiling, target, before));
-    if (before == target && node->enabled) return;
-    QTimer::singleShot(0, this, [this, session, target] {
-        if (impl_->snapshot.sessionId != session) return;
-        if (!impl_->chain.fgAutoMultiplier) return;
-        veyra::log::info("fg-auto", std::format("applying {}X session={}", target, session));
-        applyFgMultiplier(target);
-    });
-}
-
-// 自动选择倍率 的运行时决策（用户 2026-10-24 定稿）。
-// 开关关闭：完全按作者原版逻辑，倍率就是用户选的那个数字档，这里什么都不做。
-// 开关开启：
-//   · 源帧率低于输出上限 → 按公式挑档（ceil(上限 ÷ (源帧率×1.02))，档位向上取）
-//   · 源帧率高于/等于输出上限 → 关闭补帧（节点 enabled=false，开关也跟着关）
-//   · 输出上限为「关闭」→ 用显示器实际刷新率当目标，照样自动选
-// 只在每个会话首次进入播放时算一次：改倍率要重建 GPU 管线，播放中改会卡顿。
-
-void QmlPlayerBridge::setFgAutoMultiplier(bool value) {
-    if (!fgAutoMultiplierAvailable()) {
-        if (value) emit notice(tr("自动倍率只支持 DLSS 帧生成和 NVIDIA VFG"), true);
-        return;
-    }
-    if (impl_->chain.fgAutoMultiplier == value) return;
-    const auto before = impl_->chain.fgAutoMultiplier;
-    impl_->chain.fgAutoMultiplier = value;
-    // 两条链都要改：currentSession() 用的是 activeRuntime()，节点模式下那是 acceptedChain。
-    // 只改 chain 会让 persistSession() 认为「没变化」而提前返回，重启后自动档退回手动。
-    // Both chains: currentSession() reads activeRuntime(), which is acceptedChain in node
-    // mode; changing only `chain` made persistSession() take its early return.
-    impl_->acceptedChain.fgAutoMultiplier = value;
-    if (!impl_->revalidate(true)) {
-        const auto error = impl_->validation.message;
-        impl_->chain.fgAutoMultiplier = before;
-        impl_->acceptedChain.fgAutoMultiplier = before;
-        impl_->revalidate();
-        emit notice(uiText(error), true); return;
-    }
-    // 打开自动选择时，若补帧正被关着就抬到 2X，让下一次播放有档可用。
-    // 注意：不覆盖用户已选的具体档位（关闭自动后仍按那个档跑）。
-    if (value && impl_->chain.fgMultiplier < 2) impl_->chain.fgMultiplier = 2;
-    // 重新打开必须让它再决策一次：fgAutoSession 记的是"本会话已经算过档位"，
-    // 用户中途关掉再打开时，不清这个标记就不会重新生效（2026-10-24 实测）。
-    if (value) impl_->fgAutoSession = 0;
-    veyra::log::info("ui-fg-auto", std::format("auto={} backend={} multiplier={}{}",
-        value, engine::frameGenerationBackendName(settings().frameGenerationBackend), impl_->chain.fgMultiplier,
-        value ? " (session decision reset)" : " (author-default multiplier logic)"));
-    emit settingsChanged(); emitChainChanged();
-}
-
-// 目标帧率：输出上限 = 自定义/跟随显示器 时用它的值，关闭时用显示器实际刷新率。
-// 打开片源之前也要能算（那时 snapshot 还没有本会话的数据），所以两个入口共用它：
-// 一个读引擎已解析的 snapshot，一个读待下发的 presentation + 最近一次上报的刷新率。
-
-// 打开片源之前先把倍率定下来，避开播放中重建管线导致的 ~2 秒卡顿。
-// sourceFps 来自容器/DASH 元数据；拿不到就返回 false，由首帧后的决策兜底。
-
-void QmlPlayerBridge::applyFgMultiplier(int multiplier) {
-    const auto choices=settings().frameGenerationBackend==engine::FrameGenerationBackend::Vfg?
-        std::span<const uint32_t>(engine::kVfgMultiplierChoices):std::span<const uint32_t>(engine::kFgMultiplierChoices);
-    const bool legal = std::find(choices.begin(),choices.end(),uint32_t(std::max(multiplier,0)))!=choices.end();
-    if (!legal || multiplier > fgMaxMultiplier()) {
-        emit notice(tr("补帧倍率超出当前后端范围"), true); return;
-    }
-    auto& chain = impl_->chain;
-    auto* node = chain.firstOf(engine::EffectType::FrameGeneration);
-    if (!node) { if (multiplier > 1) emit notice(tr("请先添加补帧节点"), true); return; }
-    const bool enabled = multiplier > 1;
-    if (node->enabled == enabled && (!enabled || chain.fgMultiplier == uint32_t(multiplier))) return;
-    const auto beforeMultiplier = chain.fgMultiplier; const auto beforeEnabled = node->enabled;
-    node->enabled = enabled; if (enabled) chain.fgMultiplier = uint32_t(multiplier);
-    if (!impl_->revalidate(true)) {
-        const auto error = impl_->validation.message;
-        node->enabled = beforeEnabled; chain.fgMultiplier = beforeMultiplier; impl_->revalidate();
-        emit notice(uiText(error), true);
-    }
-    emit settingsChanged(); emitChainChanged();
-}
-
-bool QmlPlayerBridge::fgAutoMultiplierAvailable() const {
-    const auto backend = settings().frameGenerationBackend;
-    return backend == engine::FrameGenerationBackend::Dlss ||
-           backend == engine::FrameGenerationBackend::Vfg;
-}
-
-bool QmlPlayerBridge::fgAutoMultiplier() const { return impl_->chain.fgAutoMultiplier; }
 
 } // namespace veyra::ui

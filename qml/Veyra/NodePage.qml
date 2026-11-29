@@ -16,6 +16,7 @@ import QtQuick.Shapes
 
 VPage {
     id: root
+    property alias videoBackgroundHost: videoArea
     signal requestPage(string page)
     signal requestDialog(string key)
     signal requestInspector(int nodeIndex, string nodeType)
@@ -85,13 +86,13 @@ VPage {
         case "color": return "#E0C341"
         case "sr": return "#4F7BFF"
         case "aa": return "#7FD4FF"
+        case "video-denoise": return "#62CDB7"
         case "beauty": return "#FF8FBF"
         case "nr": return "#FF8A3D"
         case "protection": return "#8A8A96"
         case "nr-stabilizer": return "#5DCCA1"
-        case "exclusion": return "#E7B868"
         case "video-hdr": return "#FFB547"
-        case "frame-generation": case "dlss-fg": case "xess-fg": case "fsr3-fg": case "fsr4-fg": case "vfg-fg": case "anr-fg": case "amdfrc-fg": return "#3DDC84"
+        case "frame-generation": case "dlss-fg": case "xess-fg": case "fsr3-fg": case "fsr4-fg": case "vfg-fg": case "anr-fg": case "amdfrc-fg": case "rife-fg": return "#3DDC84"
         }
         return "#55555C"
     }
@@ -322,8 +323,10 @@ VPage {
         selectedId = id
         selectedNode = veyra.nodeIndexForId(id)
     }
+    property int colourRevision: 0
     Connections {
         target: veyra
+        function onColourParamsChanged() { ++root.colourRevision }
         function onChainChanged() {
             root.selectedNode = veyra.nodeIndexForId(root.selectedId)
             if (root.wireFrom > 1 && veyra.nodeIndexForId(root.wireFrom) < 0) root.wireFrom = -1
@@ -619,7 +622,7 @@ VPage {
                 anchors.right: parent.right
                 anchors.top: parent.top
                 anchors.margins: 12
-                text: qsTr("%1 关闭").arg(veyra.gameMode ? veyra.shortcuts.gamePanel : "Home")
+                text: qsTr("%1 关闭").arg("Home")
                 color: Theme.t3
                 font.family: Theme.fontUi
                 font.pixelSize: 11
@@ -804,6 +807,15 @@ VPage {
                             VSliderValue { slider: nodeVolume; text: Math.round(veyra.volume * 100) + "%"; color: Theme.t2; pixelSize: 10 }
                             VSwitch { objectName: "node-out-mute"; checked: !veyra.muted; onToggled: checked => veyra.muted = !checked }
                         }
+                        VRow {
+                            visible: veyra.sourceKind === "capture"
+                            label: qsTr("本机音频监听")
+                            VSwitch {
+                                objectName: "node-out-capture-monitor"
+                                checked: veyra.preferences.captureAudioMonitor !== false
+                                onToggled: value => veyra.setPreference("captureAudioMonitor", value)
+                            }
+                        }
                         VSeg {
                             objectName: "node-out-sync"
                             Layout.fillWidth: true
@@ -830,6 +842,7 @@ VPage {
                             text: veyra.audioSyncLive ? qsTr("软件估算补偿 ") + veyra.audioCompensationMs.toFixed(0) + " ms" : qsTr("自动估算：采集卡 / PS5 实时输入时生效")
                             color: Theme.t3; font.family: Theme.fontUi; font.pixelSize: 10; wrapMode: Text.WordWrap
                         }
+                        HudProtectControl { objectName: "node-hud-protect"; namePrefix: "node" }
                         // 显示同步 / 输出上限: presentation belongs to the output.
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -1064,7 +1077,7 @@ VPage {
                 radius: 5
                 color: Theme.shade(10, 10, 13, 0.85)
                 visible: segments.length > 0 && (!root.shortLayout || root.overlay)
-                readonly property var hues: ({ sr: "#6EA8FF", nr: "#FF8A3D", color: "#A8A8B8", "video-hdr": "#E58BD9", aa: "#7FD4FF",
+                readonly property var hues: ({ sr: "#6EA8FF", nr: "#FF8A3D", color: "#A8A8B8", "video-hdr": "#E58BD9", "video-denoise": "#62CDB7", aa: "#7FD4FF",
                                                "frame-generation": "#3DDC84", protection: "#E7B868" })
                 readonly property var segments: {
                     const timings = veyra.nodeTimings, chain = veyra.chain
@@ -1226,7 +1239,7 @@ VPage {
         onHeightChanged: { wires.requestPaint(); if (!headDrag.active) settleTimer.restart() }
         onWidthChanged: settleTimer.restart()
         z: root.selectedId === node.id ? 3 : (headDrag.active ? 4 : 1)
-        width: node.type === "color" ? 360 : ["nr", "protection", "exclusion"].indexOf(node.type)>=0 ? 320 : 272
+        width: node.type === "color" ? 360 : ["nr", "protection", "frame-generation"].indexOf(node.type)>=0 ? 320 : 272
         height: body.implicitHeight
         radius: 10
         color: Theme.shade(29, 29, 34)
@@ -1282,7 +1295,9 @@ VPage {
         QtObject {
             id: colourApi
             function select() { veyra.selectedColourLayer = card.node.index }
-            readonly property var colourState: (veyra.chain, veyra.colourStateAt(card.node.index))
+            // Parameter edits notify the colour group without changing the chain.
+            readonly property var colourState: card.node.type === "color"
+                ? (root.colourRevision, veyra.colourStateAt(card.node.index)) : ({})
             readonly property var colourParameters: veyra.colourParameters
             property bool colorEnabled: false
             onColorEnabledChanged: if (colorEnabled !== !!colourState.enabled) { select(); veyra.colorEnabled = colorEnabled }
@@ -1465,10 +1480,10 @@ VPage {
                                : card.node.type === "color" ? colourEditor
                                : card.node.type === "sr" ? srEditor
                                : card.node.type === "aa" ? aaEditor
+                               : card.node.type === "video-denoise" ? denoiseEditor
                                : card.node.type === "beauty" ? beautyEditor
                                : card.node.type === "video-hdr" ? hdrEditor
                                : card.node.type === "protection" ? protectionEditor
-                               : card.node.type === "exclusion" ? exclusionEditor
                                : card.node.type === "nr-stabilizer" ? stabilizerEditor
                                : card.node.type === "frame-generation" ? fgEditor : null
             }
@@ -1488,10 +1503,6 @@ VPage {
         Component {
             id: protectionEditor
             MaskEditor { namePrefix: "node-protection" }
-        }
-        Component {
-            id: exclusionEditor
-            MaskEditor { allEffects: true; namePrefix: "node-exclusion" }
         }
         Component {
             id: stabilizerEditor
@@ -1575,6 +1586,15 @@ VPage {
             }
         }
         Component {
+            id: denoiseEditor
+            VideoDenoiseEditor {
+                namePrefix: "node-denoise"
+                params: veyra.videoDenoiseParams || ({})
+                enabled: !!card.node.enabled
+                onEdited: (channel, amount) => veyra.setVideoDenoiseStrength(channel, amount)
+            }
+        }
+        Component {
             id: beautyEditor
             BeautyEditor {
                 objectName: "node-beauty-editor-" + card.node.id
@@ -1642,6 +1662,7 @@ VPage {
                         onPicked: id => veyra.fgBackendName = id
                     }
                 }
+                AnrDownloadRow {}
                 VRow {
                     label: qsTr("倍率")
                     // 档位与作者原版一致（只有数字档）；自动选择由下方独立开关控制。
@@ -1702,36 +1723,18 @@ VPage {
                     VSwitch { objectName: "node-pacing-repair"; checked: veyra.pacingRepair; onToggled: checked => veyra.pacingRepair = checked }
                 }
                 VRow {
-                    label: qsTr("HUD 自动锁定")
-                    visible: veyra.fgBackendName !== "xess"
-                    hint: qsTr("自动找出持续静止且有边缘的像素（文字、准星、血条、小地图），生成帧直接用真实帧的这些像素，减少 HUD 拖影和抖动，不需要画框 · 默认关闭")
-                    VSwitch { objectName: "node-hud-lock"; checked: veyra.hudLock; onToggled: checked => veyra.hudLock = checked }
-                }
-                VRow {
                     label: qsTr("补帧运动来源")
                     visible: veyra.fgBackendName !== "vfg"
                     hint: qsTr("XeSS 默认零运动；FSR 仍有自身的光流计算")
                     VSeg { objectName: "node-fg-motion"; options: [{id:"0",label:qsTr("零运动")},{id:"1",label:qsTr("光流")}]; current: String(veyra.fgMotionSource); onPicked: id => veyra.fgMotionSource = Number(id) }
                 }
                 VRow {
-                    label: qsTr("严格补帧节奏")
-                    hint: qsTr("帧同步 · 默认关闭")
+                    label: qsTr("文件播放：严格补帧节奏")
+                    visible: veyra.sourceKind === "file"
+                    hint: qsTr("首张生成帧赶不上显示时间时跳过本组，减少晚帧，可能降低输出帧率。")
                     VSwitch { checked: veyra.fgStrict; onToggled: checked => veyra.fgStrict = checked }
                 }
                 NvidiaLowLatencyEditor { namePrefix: "node" }
-                VRow {
-                    objectName: "node-fg-auto-multiplier"
-                    label: qsTr("自动选择倍率")
-                    visible: veyra.fgAutoMultiplierAvailable
-                    hint: veyra.fgAutoMultiplierEnabled
-                          ? qsTr("按源帧率和输出上限自动选档；源帧率超过上限时关闭补帧")
-                          : qsTr("关闭时按手动选的倍率 · 默认关闭")
-                    hintBelow: veyra.fgAutoMultiplierEnabled
-                    VSwitch {
-                        checked: veyra.fgAutoMultiplierEnabled
-                        onToggled: checked => veyra.fgAutoMultiplierEnabled = checked
-                    }
-                }
                 VRow {
                     visible: !veyra.nvidiaLowLatencyAvailable
                     label: qsTr("低延迟队列")

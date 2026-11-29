@@ -56,7 +56,7 @@ DialogLayer {
     DialogGroup {
         VRow {
             label: "PSN Account ID"
-            hint: qsTr("点击获取 Account ID，在网页查询后复制到这里。支持数字 ID 或 8 字节 Base64，不是 PSN 昵称。")
+            hint: qsTr("使用要配对的 PS5 用户对应的 PSN 账号查询，在这里填入数字 ID 或 8 字节 Base64。")
             hintBelow: true
             RowLayout {
                 spacing: 6
@@ -118,9 +118,28 @@ DialogLayer {
             }
         }
         VRow {
+            visible: !!veyra.ps5Input
+            label: qsTr("手柄控制")
+            ControllerPanelButton {
+                objectName: "controller-panel-ps5-entry"
+                text: qsTr("手柄映射")
+                trailingIcon: "chevronRight"
+                onClicked: dialogHost.openPs5Mapping()
+            }
+        }
+        VRow {
             label: qsTr("仅观看")
             hint: qsTr("不向 PS5 转发电脑手柄输入")
             VSwitch { checked: veyra.ps5.viewOnly === true; onToggled: checked => veyra.ps5Set("viewOnly", checked) }
+        }
+        VRow {
+            label: qsTr("触摸板仅转发按压")
+            hint: qsTr("保留按下触摸板的操作，忽略轻触和滑动。")
+            VSwitch {
+                checked: veyra.ps5.touchpadPressOnly === true
+                enabled: veyra.ps5.viewOnly !== true
+                onToggled: checked => veyra.ps5Set("touchpadPressOnly", checked)
+            }
         }
         // The mirror of 仅观看: only the pad, the picture from a capture card.
         VRow {
@@ -137,15 +156,19 @@ DialogLayer {
             VButton { text: veyra.ps5.calibrating ? qsTr("校准中…") : qsTr("校准"); ghost: true; onClicked: veyra.ps5Calibrate() }
         }
     }
-    DialogSection { text: qsTr("登录 PIN") }
+    readonly property var loginPrompt: veyra.ps5LoginPrompt || ({})
+    readonly property bool loginRequested: !!loginPrompt.requestId && !loginPrompt.controlOnly
+    DialogSection { visible: ps5Dialog.loginRequested; text: qsTr("登录 PIN") }
     DialogGroup {
+        visible: ps5Dialog.loginRequested
         VRow {
             label: qsTr("PS5 提示时填写")
-            hint: qsTr("不是 8 位配对码")
-            RowLayout {
-                spacing: 6
-                DialogTextField { id: loginPin; implicitWidth: 120 }
-                VButton { text: qsTr("提交"); ghost: true; onClicked: { veyra.ps5SendLoginPin(loginPin.text); loginPin.text = "" } }
+            hint: loginPin.feedback || qsTr("不是 8 位配对码")
+            Ps5LoginPinField {
+                id: loginPin
+                backend: veyra
+                prompt: ps5Dialog.loginRequested ? ps5Dialog.loginPrompt : ({})
+                active: ps5Dialog.shown && ps5Dialog.loginRequested
             }
         }
     }

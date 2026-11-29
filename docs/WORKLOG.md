@@ -1,5 +1,537 @@
 # 当前工作日志
 
+## 2026-11-28 Y210、P210 原生采集
+
+在 `codex/native-y210-p210-20261128` 接入 DirectShow Y210 与 P210。保留 10 位采样，P210 每行使用独立 UV，按驱动的范围、矩阵和传递函数转换；采集卡列表按设备枚举显示。两种格式使用独立着色器，旧 NV12、P010、YUY2 和打包格式的着色器与 2.2.2 基线一致。采集设置、格式帮助与引导同步说明 HDR10 的 PQ 设置。
+
+复用 `build/codex-community-pr-followup-20261127`，通过 `tmp/native-y210-p210-20261128/build-local.py --ffmpeg-9.0.2` 以并发 2 编译主程序及相关测试。采集布局 312 项、8 种格式色度、FP16 154 项、采集启动 31 项、时序 573 项、60 FPS 固定 60→30 回放 34 项、新手引导 7 项通过。九种译文缺失为 0，复用测试程序可从新启动器正常打开与退出。回放初跑误用了 30 FPS 视频和缺少 NGX 配置的构建目录，改用 60 FPS 视频及已有应用运行目录后通过。v210 测试参考更新为现有着色器已使用的奇数像素色度插值。
+
+HWS PCIe `UHD Video 1` 实测 4K60。Y210 固定 60→30、VFG 高 2× 全屏两轮送显约 59.94 FPS，1% Low 57.63／57.37 FPS，采集回调到 Present P95 38.59／38.80 ms。10 轮合计约 115 秒稳态采集丢帧增量为 0。旧 NV12 和 P010 与基线做同卡对照。用同一帧游戏原始采样验证红色，两种 4:2:2 解码与独立 BT.2020/PQ 参考的最大偏差均为 0.00208 scRGB。该卡未枚举 P210，已用实卡样本无损重排与 GPU 色条验证 P210 解码，仍缺 P210 实卡性能数据。
+
+[测试数据和游戏截图](<E:/项目/Veyra/reports/native-y210-p210-20261128/RESULTS.md>) · [构建回执](<E:/项目/Veyra/logs/codex-native-y210-p210-20261128/build-20261128-004303/receipt.json>) · [回归日志](<E:/项目/Veyra/logs/native-y210-p210-20261128>) · [本地测试入口](<E:/项目/Veyra/tests/native-y210-p210-20261128/Start-Veyra-Y210-P210-test.cmd>)
+## 2026-11-27 实时翻译模型备用下载
+
+在 `codex/asr-download-mirrors-20261127` 给 Qwen 1.12 GB 的 GGUF 加入魔搭官方固定修订，给 Whisper Turbo、Parakeet 压缩归档和 llama.cpp Vulkan 运行库加入 GH-Proxy。原下载入口可在失败后自动切换。失败日志包含资产、起始及最终主机、HTTP 状态和已收到的字节数。模型及运行库继续按需下载并核对大小、SHA-256 和归档成员。2.2.1 的另一起完整下载后校验失败报告由已有的 Windows 解包路径修复覆盖相关路径。 [Issue #369](https://github.com/Likely7/Veyra-NRVideo/issues/369)
+
+四个备用资产本机均完整下载，合计 2,201,443,574 字节，摘要与主线固定值一致。用 `tmp/asr-download-access-20261127/build-local.py` 复用 2.2.2 构建，主程序及实时翻译测试目标通过。实时翻译回归 61 项，下载夹具 16 项。令所有 Whisper 主地址返回 503 后，实际 Qt 下载器切换运行库、VAD 和 563,790,207 字节的 Whisper 归档，解包并验证各成员，通过 26 项。测试使用临时配置。本轮验证来自本机网络。 [镜像完整校验](<E:/项目/Veyra/reports/codex-asr-download-mirrors-20261127/full-hash-verification.json>) · [Whisper 实际下载测试](<E:/项目/Veyra/logs/codex-asr-download-mirrors-20261127/whisper-mirror-e2e.log>)
+
+## 2026-11-27 Veyra 2.2.2 默认实时优先级与本地安装包
+
+在 `52bb4e8f` 将新配置的 GPU 优先级切到「实时」，设置页和后端使用同一档位。已有明确保存的优先级继续按原值读取。启动音乐沿用仅在用户开启时播放的逻辑，随包附带已经确认的音乐文件、独立说明和清单。
+
+用 `tmp/codex-222-realtime-package-20261127/build-local.py --ffmpeg-9.0.2` 复用 2.2.2 构建目录，主程序、启动器、更新器、分析器和音乐测试五个目标通过。i18n 检查 3,736 条，九种译文缺失和占位符问题均为 0。组装程序使用当前着色器、FFmpeg 9.0.2 和 DLSS SR 310.9.16，复用审计的 NVIDIA 运行组件，清单验证了 1,799 个文件，其中 118 个着色器。用 `scripts/package-windows-installer.py --local-test` 构建 2.2.2 NVIDIA 安装包。
+
+通过同一批文件和启动器在私有配置下测试。新配置实际调度为 `requested=5 actual=5`，启动音乐停在 0.00 秒，打开本地视频后有 166 个原帧送显。有已保存的「高」和音乐开启的配置得到 `requested=4 actual=4`，以零音量启动了音乐。音乐测试覆盖打开媒体意图、加载时停止和播放中停止。该轮使用 RTX 5070 和本地视频，实卡对照见上节。
+
+[本地安装包](<E:/项目/Veyra/test-packages/codex-222-realtime-package-20261127/Veyra-2.2.2-NVIDIA-win64-setup.exe>) · [构建回执](<E:/项目/Veyra/logs/codex-222-realtime-package-20261127/build-20261127-224603/receipt.json>) · [启动回归](<E:/项目/Veyra/reports/codex-222-realtime-package-20261127/startup-smoke.json>)
+
+## 2026-11-27 固定 60→30 的 VFG 高档送显修复
+
+在 `codex/vfg-stability-20261127` 提交 `538fd8d8`。MCS 4K-T900 的逐帧数据定位到固定 60→30 切换首份画面时的短对。补帧拒绝后，两张原帧被安排在一起，随后出现 29.17 ms 间隔。让短对沿用正常送显相位，并隔离其相位学习。将 VFG 第一次实际插值的冷成本归到预热，预算百分位改用 64 样本内的栈空间。预算结果对拍 117,936 项，差异为 0。
+
+复用 `build/codex-community-pr-followup-20261127`，用 `tmp/vfg-stability-20261127/build-local.py --ffmpeg-9.0.2` 并发 2 编译主程序和相关检查。时序 573 项、呈现调度 253 项、采集启动 31 项、实时预览 57 项、精确等待 9 项通过。通过 `bench.py` 和 `metrics.py` 对比 2.2.1 正式 NVIDIA 包和 2.2.2 测试版。台架为 RTX 5070、MCS 4K-T900、2560×1440p60 NV12、固定 60→30、VFG 2× 全屏。
+
+常规高档配对的 1% Low 为 53.52→53.80 FPS，回调到 Present 的 P95 为 35.64→35.56 ms。启用 CUDA 计时的配对 P95 为 35.90→35.83 ms，单轮 1% Low 为 55.07→54.38 FPS。压力用例每版两轮共约 38 秒，超过 25 ms 的间隔从 13 次降为 1 次，剩余一次为切镜重置。有效生成帧的 A/B 来源、时间中点与重复计数均通过。因失焦及退出全屏作废的轮次保留记录。中档和 Reflex 的显示排队变化在两版复现，并进行了配对复测。 [实卡数据和复测结论](<E:/项目/Veyra/reports/vfg-stability-20261127/VFG_STABILITY.md>) · [构建记录](<E:/项目/Veyra/logs/codex-vfg-stability-20261127/build-20261127-220750/receipt.json>)
+
+运行 `verify-runtime.py`，1440p 的全档全倍数 GPU 夹具到达 230 秒时限，改用 720p 跑完整夹具，8 位与 10 位共 2,521 项通过。测试入口使用私有配置，已启动并正常退出。 [GPU 检查](<E:/项目/Veyra/logs/vfg-stability-20261127/native-vfg-gpu-720p.log>) · [测试版入口](<E:/项目/Veyra/tests/vfg-stability-20261127/Start-Veyra-2.2.2-VFG-test.cmd>)
+
+## 2026-11-27 VFG 高档批次计时复核
+
+在 MCS 4K-T900、RTX 5070 和 320 Hz 主屏上使用 1440p60 NV12、固定 60→30、VFG 2×、全屏和高 GPU 优先级。用 E:/项目/Veyra/tmp/codex-vfg-high-regression-20261127/bench.py 对 2.2.1 正式 NVIDIA 包和 2.2.2 现有测试 EXE 进行交替对照。高档标准、高档加 NVIDIA 低延迟和中档共 18 轮实卡测试，稳定窗口采集丢帧 0。使用 metrics.py 统计 16 轮的 28,435 次稳态送显，另用独立缓存、不添加逐帧或 GPU 遥测记录复跑两轮。两版加载相同的 VFG 运行组件。 [复测报告和逐轮记录](<E:/项目/Veyra/reports/codex-vfg-high-regression-20261127/VFG_HIGH_RETEST.md>)
+
+高档常规设置的逐帧 P95 为 GPU 批次 15.79→15.84 ms，采集回调至 Present 35.75→35.97 ms，DXGI 估计的 Present 到 vblank 4.08→4.19 ms。1% Low 为 54.53→54.29 FPS。新版一轮出现 29.17 ms 提交间隔。CUDA 模型计时 14.73→14.70 ms。同 EXE 仅替换 f5c56a58 前后的送显着色器，第一次对照出现 0.59 ms 批次差，倒序对照两边均为 15.60 ms。原口径两版 GPU 批次 P95 为 16.12→15.97 ms，回调至 Present 返回 P95 为 37.08→38.47 ms。改用逐帧稳态对照，因为旧统计窗口最长覆盖约 40 秒，截取预热后的日志仍可能保留预热样本。现有证据支持更正之前的版本差值解释，补帧产品逻辑未修改。
+
+实测结束恢复台架 QML 和当前着色器，复核二者身份，移除旧包的临时解压副本。物理屏幕光学延迟未测。
+
+## 2026-11-27 2.2.2 主线整合与实卡版本对照
+
+基线是 `f5c56a58`。核对 2.2.1 以来的 82 个工作树，保留主线里的 Antigravity 启动和打包修复 `72cc0161`。从 Claude 原工作树的私有索引取性能诊断源码，集成于 `19e11bcd`。修复诊断 ZIP 解包目录复用和设置导出范围，最终构建源码为 `9fd7c244`。源变更和实测范围见 [2.2.2 整合记录](INTEGRATION_2.2.2.md)。
+
+复用 `build/codex-community-pr-followup-20261127`，运行 `tmp/codex-2.2.2-integration-perf-20261127/build-local.py --ffmpeg-9.0.2`，并发 2。主程序、性能分析器、便携启动器、更新工作器和 Qt Quick 编译通过。共用测试程序核对 118 个 DXIL。第一次从共用目录直接运行时缺 Qt QML 模块，改用项目现有 Qt 路径及独立档案启动脚本。入口实测打开并正常退出。 [构建记录](<E:/项目/Veyra/logs/codex-2.2.2-integration-perf-20261127/build-20261127-191226/receipt.json>) · [启动日志](<E:/项目/Veyra/logs/codex-2.2.2-integration-perf-20261127/user-launch-smoke.log>)
+
+`run-final-qa.py` 验证逐帧采样 13 项、分析器 20 项、实时帧时序 568 项、GPU 缩放 36 项。Qt Quick 基础 306 项通过、1 项可选栅格对照跳过，补跑新增性能诊断界面 3 项。翻译提取 3736 项，九种语言与占位符检查均无遗漏。真实文件播放自动生成 597 条送显记录及诊断 ZIP，重分析与两份 ZIP 对比保留已有目录中的笔记。 [最终测试回执](<E:/项目/Veyra/reports/codex-2.2.2-integration-perf-20261127/validation-unit-20261127-192038.json>) · [新增界面测试](<E:/项目/Veyra/logs/codex-2.2.2-integration-perf-20261127/diagnostics-ui/qml-results.txt>) · [实际诊断回执](<E:/项目/Veyra/reports/codex-2.2.2-integration-perf-20261127/validation-diagnostics-20261127-192236.json>)
+
+`capture-bench-full.py` 同画面 HDMI 环回实测。预检时修正 Win32 DPI 导致馈送窗口未覆盖整个 HDMI 输出的问题，按各包原始入口启动。正式测量 13 轮，T900 全部协商到 2560×1440p60 NV12。固定档的 2.2.2 高档全屏约 60 FPS 送显，1% Low 54.6–55.8 FPS，中档窗体为 53.2 FPS，三个测量窗口采集均无丢帧。相对 2.2.1，高档 GPU 批次 P95 增加 1.0–1.3 ms，兼容档仍有低帧波动。ETW 访问被拒，保留软件 Present 与 DXGI 统计。 [逐轮结果](<E:/项目/Veyra/reports/codex-2.2.2-integration-perf-20261127/capture-matrix.json>)
+
+
+## 2026-11-27 Lanczos-2 AA 缩小
+
+窗口和全屏送显原先用加宽的 Catmull-Rom，NR 处理尺寸、超分前缩小、双重超分中间缩小和超分后缩回原先用 Area。这些路径改用随缩小倍率加宽的 Lanczos-2 AA。超分页提示写明实际算法。送显通过同号权重配对取样，大于 4:1 的小窗口沿用既有核宽上限。智能超分按检测到的原放大方式反推渲染尺寸。
+
+处理链在线性光中计算。共享纹理块复用解码和 HDR 恢复结果，HDR 高光附近限制负瓣产生的暗圈。2:1 输出使用固定对称权重和较小的共享区。支持 D3D12 同格式族转换时，SDR 超分结果通过 sRGB 视图逐像素解码，其他设备使用原有的着色器解码。配对滤波曾在 SDR 缩回中产生最多 7 个码值的误差，撤回了处理链的配对取样。 [格式兼容依据](https://microsoft.github.io/DirectX-Specs/d3d/RelaxedCasting.html)
+
+使用 `tmp/codex-lanczos2-aa-20261127/build-local.py` 配置 FFmpeg 9.0.2、并发 2，构建主程序、GPU 像素测试、实际播放入口和翻译检查。使用公用测试程序和私有配置。将本轮变化的着色器从构建目录的硬链接单独复制后重新校验，118 个 DXIL 一致。翻译检查 9 种语言均无缺项。 [构建日志](<E:/项目/Veyra/logs/codex-lanczos2-aa-20261127/build-20261127-161505/compile.log>) · [运行目录核对](<E:/项目/Veyra/logs/codex-lanczos2-aa-20261127/verified-verify.json>)
+
+RTX 5070 上，送显 GPU 测试检查了 1:1、缩放、旋转、黑边和 HDR 高光。4K→1440p、4K→1080p 两组频率图案相对 Lanczos-3 参考的 RMS 误差比 Catmull-Rom 分别下降约 5.6% 和 8.1%。两组 GPU 送显耗时约 0.20→0.22 ms、0.13→0.13 ms。实际 SDK 的 SDR 8K→4K 超分缩回最大误差为 1 个 8 位码值，SR 阶段本次为 4.99→4.89 ms。另验了 HDR 超分恢复、4K→1080p 双重超分、非整数缩小和智能超分两种反推。 [送显](<E:/项目/Veyra/logs/codex-lanczos2-aa-20261127/verified-present/result.log>) · [缩回](<E:/项目/Veyra/logs/codex-lanczos2-aa-20261127/verified-supersample/result.log>) · [双重超分](<E:/项目/Veyra/logs/codex-lanczos2-aa-20261127/verified-dual/result.log>) · [智能超分](<E:/项目/Veyra/logs/codex-lanczos2-aa-20261127/verified-smart-hdr/result.log>)
+
+用 `playback-ab.py` 按旧、新、新、旧的顺序回放同一段 GTA。提交约 29.83 FPS，提交间隔 P99 旧版 34.16–34.19 ms、新版 34.23–34.43 ms。送显 GPU 时间中位数分别约 0.085 ms 和 0.085–0.086 ms。启动 NR 后另跑了 GTA 和 4K60 动态测试图，后者提交 59.95 FPS，P99 为 17.78 ms。数据来自文件回放和本机 GPU，范围限于测试显卡和应用提交环节。 [回放数据](<E:/项目/Veyra/reports/codex-lanczos2-aa-20261127/replay-metrics.json>) · [游戏画面对照](<E:/项目/Veyra/reports/codex-lanczos2-aa-20261127/gameplay-1440p-to-1080p.png>)
+
+另将 GTA 素材转为探针要求的 1080p，验证 NR 三层在不同处理尺寸下的连接。3 帧共 9 次 NR 运算，下游读到的当帧纹理与参考全部逐字节一致，D3D12 调试层报错为 0。 [NR 测试](<E:/项目/Veyra/logs/codex-lanczos2-aa-20261127/verified-nr-stack3-1080p/result.log>)
+
+## 2026-11-27 智能超分 PR #258
+
+circerio 的智能超分在单层 RTX 视频超分（标准）下根据原图留下的放大特征，识别稳定的渲染尺寸，反推后再调用 VSR，默认关闭。双线性和对齐 2× 两种算法共用采样统计和异步回读，支持 SDR 和保留 HDR 输出的 HDR10。普通 4K 源若没有稳定的匹配，仍按该片源原有的超分路径处理。 [PR #258](https://github.com/Likely7/Veyra-NRVideo/pull/258)
+
+本地基线 `90ab9246` 合入 PR 原始头 `8b2e655f`，手工合并七处冲突。与 GitHub PR 采用相同的预设 v42、预设库 v29 和会话 v24。启用智能超分的文件写 `.smart-sr`，预留相同的 FSR 锐化字段，继续解析已有 XeSS 与 FSR 锐化配置。在本地测试中，智能开关和已有锐化参数可以同时保存并分别恢复。旧预设文件保持原字节。
+
+复用 `build/codex-community-pr-followup-20261127`，按 `tmp/codex-smart-sr-258-20261127/build-local.py` 构建，FFmpeg 9.0.2，并发 2。主程序、实际 HDR 图像和实时呈现入口均编译成功。效果链 579 项、预设库 685 项、预设文件回归和 9 种翻译校验通过。Qt Quick 使用软件渲染与离屏环境，306 项通过、1 项跳过。首次用离屏默认渲染后端的测试未通过，改用本项目验收配置复测。 [构建](<E:/项目/Veyra/logs/codex-smart-sr-258-20261127/build-20261127-114602/compile.log>) · [预设测试](<E:/项目/Veyra/logs/codex-smart-sr-258-20261127/merge-library/result.log>) · [Qt Quick](<E:/项目/Veyra/logs/codex-smart-sr-258-20261127/merge-qml-software/results.log>)
+
+RTX 5070 的 HDR10 测试两种放大方式均从 4K 识别到 1920×1080。亮底黑字和黑底白字的笔画面积分别为参考的 95.5% 和 104.8%。用 4K60 的动态 SDR 样片验证了从 1920×1080 切到 2560×1440，耗时统计取启动后实际运行区间。同画面对照中，超分 GPU 耗时中位数从 7.53 ms 降到 2.65 ms，提交帧间隔 P99 从 18.02 ms 到 19.12 ms。另一段带额外压缩的素材没有足够的检测证据，继续做整幅超分。智能开关关闭时，该素材在旧代码与合入代码的提交间隔 P99 为 18.15 和 18.13 ms。 [实际 HDR 像素检查](<E:/项目/Veyra/logs/codex-smart-sr-258-20261127/merge-hdr/result.log>) · [SDR 检测时间线](<E:/项目/Veyra/logs/codex-smart-sr-258-20261127/merge-sdr-exact-on/engine.log>) · [回放指标](<E:/项目/Veyra/logs/codex-smart-sr-258-20261127/playback-compare.json>)
+
+回放用 `tmp/codex-smart-sr-258-20261127/qa.py` 的 `baseline`、`local`、`exact` 模式，测试进程使用私有配置。素材源为 `tests/codex-github-fixes-20261126/media/gta-native-2997.mp4`。无损样片去饱和后分别缩到 1080p 和 1440p，用双线性放大到 4K，60 FPS，libx264 QP 0。复用 `tests/runtime-dependency-refresh-20261127/app` 的测试程序。性能数据覆盖本机文件回放和测试图案，主机实卡以及高负载 HDR 组合沿用作者的测试记录作为参考。
+
+GitHub PR 的兼容提交为 `e38da465`，合并提交为 `55ebc7b0`。PR 分支用独立构建验证 Windows 主程序、效果链 573 项、预设库 674 项、预设往返及两种 HDR 反推。旧分支的链接器无法解析中文 Qt 路径，改用指向同一 E 盘依赖的既有 Qt 兼容入口。两边生成的 v42 预设字段顺序和字节一致，只有代表本地锐化值的字段从默认 0 变为 35。与 GitHub 主线同步时，本地继续使用已实测的兼容实现。 [GitHub 分支构建](<E:/项目/Veyra/logs/codex-smart-sr-258-upstream-20261127/build-20261127-120441/compile.log>) · [预设比对](<E:/项目/Veyra/logs/codex-smart-sr-258-20261127/preset-wire-check.log>) · [GitHub 分支 HDR](<E:/项目/Veyra/logs/codex-smart-sr-258-20261127/upstream-hdr/result.log>)
+
+## 2026-11-27 采集卡自动去重与补帧节奏
+
+基线是本地 main `4b0312ca`。来源为用户提供的 @George Discord 投稿，面向 2.2.1 的 UGREEN CM630 + PS5 Pro 报告和 `veyra-2.2.1-capture-fixes.zip`。报告记录了 60.01 Hz 采样与 59.94 Hz 主机约每 14 秒发生一次错位，以及静止地图开关时出现的额外停顿。
+
+在 59–61 Hz 采集的自动去重和图内补帧路径中，检测到已拟合的 30 帧画面晚一个采样槽时，给后续补帧保留最多 1.1 槽余量。依据最近约 30 秒的活动画面更新余量，静止或慢速菜单暂停老化。学到 30 帧后，静止画面沿原节奏刷新。恢复运动后用新画面重新拟合，逐步收回内容时钟偏移和补帧呈现等待。DirectShow 单槽邮箱遇到下一份同画面的重复拷贝时可保留未读的首份及其原采样时间和序号，真实时间断点仍随最新帧送出。
+
+余量以实测错位触发，省去投稿中的启动阶段预留一整槽。投稿的第 11–13 项为限速、会话固定余量和依赖两者的实验时钟，其中限速会丢掉真 60 帧的隔帧画面。本轮实施节奏与邮箱修复，真 60 帧仍使用全部新画面。显式“帧节奏修复”走原调度路径，专有运行库和预设格式沿用基线。
+
+复用 `build/codex-community-pr-followup-20261127`。通过 `tmp/codex-capture-timing-20261127/build-local.py` 以 2 并发构建 `veyra_qml_ui`、`veyra_live_presentation_tests`、`veyra_live_timing_tests`、`veyra_capture_color_tests`、`veyra_presentation_worker_tests`，使用 FFmpeg 9.0.2。首次运行修正了构建目标名和测试变量与 Windows 宏的冲突。最终编译通过，时序 568 项、采集色彩及原生接收端 296 项、呈现工作线程 249 项通过。合成的一槽相位偏移随后遇到下一次拍频，最长内容帧间隔从 66.612 降至 35.369 ms。长静止余量、恢复运动、真 24/25/40/60 帧的选择均有针对性检查。 [构建记录](<E:/项目/Veyra/logs/codex-capture-timing-20261127/build-20261127-110810/compile.log>) · [测试日志](<E:/项目/Veyra/logs/codex-capture-timing-20261127/unit>)
+
+将已有的 29.97 FPS GTA 游戏录像缩为 1080p，注入 1.5175 秒静止并无损重采样到 6001/100 FPS。夹具用原输入采样时间模拟回调，校正了早期基线用去重后时间模拟的误差。用 RTX 5070 和 VFG 2X 跑两轮 54 秒回放，顺序互换。两组均使用同一构建，关修复的对照设 `VEYRA_TEST_LEGACY_AUTO_CAPTURE_TIMING=1`。回放命令为 `python -B -X utf8 replay.py <legacy|fixed> <beat|beat-repeat> <视频> --dedup-vfg-auto 54`，脚本位于本轮 `tmp`。下表提交间隔统计剔除前三秒启动，尾段读数是界面同口径的 10 秒滚动 1% Low。
+
+| 指标 | 第一轮 关闭 → 启用 | 倒序复测 关闭 → 启用 |
+|---|---:|---:|
+| 提交间隔 P99 | 21.13 → 18.66 ms | 19.93 → 18.93 ms |
+| 最长提交间隔 | 50.24 → 39.81 ms | 55.23 → 35.95 ms |
+| 超过 25 ms 的提交间隔次数 | 22 → 10 | 22 → 10 |
+| 到期未提交的生成帧 | 1 → 0 | 4 → 0 |
+| 补帧预算拒绝帧对 | 1 → 0 | 2 → 0 |
+| 尾段滚动 1% Low | 51.44 → 49.40 FPS | 43.16 → 53.94 FPS |
+| GPU 补帧时间中位数 | 3.29 → 3.40 ms | 3.43 → 3.53 ms |
+| GPU 补帧时间 P95 | 4.73 → 10.84 ms | 9.59 → 9.95 ms |
+
+拍频余量峰值 16.664 ms，调度等待中位数由 24.7–25.1 ms 增至 33.9–34.6 ms。真 60 帧对照两侧均处理 659 张原画面，0 张被去重跳过，余量为 0。两档 60→30 约 30 帧，120 Hz 输入中的 30 帧内容两侧各处理 366 帧。GPU 耗时和短窗低帧存在跨轮波动。回放核验了提交节奏和时序修复，CM630 实卡回调、PS5 联机结果和屏幕端到端延迟尚待专项测量。 [逐轮对比数据](<E:/项目/Veyra/logs/codex-capture-timing-20261127/comparison.json>)
+
+本轮共用 `tests/runtime-dependency-refresh-20261127/app` 测试程序，114 个着色器与编译输出独立核验一致。保留构建、私有日志及复跑脚本，清理生成的两段测试视频和临时基线程序，共 998,569,462 字节。复跑视频的输入保留在 `tests/codex-github-fixes-20261126/media`。用于拍频的 FFmpeg 主要参数为 `-stream_loop 3 -i gta-native-2997.mp4 -t 59 -an -vf "scale=1920:1080,setpts='PTS+gte(N,495)*1.5175/TB',fps=6001/100:round=up" -c:v libx264 -preset ultrafast -qp 0 -g 120 -pix_fmt yuv420p -video_track_timescale 60010`。 [着色器配套检查](<E:/项目/Veyra/logs/codex-capture-timing-20261127/unit/shader-check.json>)
+
+## 2026-11-27 SDK、运行库和模型更新
+
+以本地 main `30cde02a` 为基线，公共 DLSS SDK 和签名 DLSS SR 更新到 310.9.16，NVENC 头文件更新到 n13.0.19.1 并维持 13.0 ABI。RedDuke RX 7000 worker 更新至 1.4.0 网络层，保留当前 ZLUDA、模型与缓存。构建采用 FSR SDK 2.4.0 的头文件，兼容运行库保留 2.3.0。AMD 核显 ABBA 对照的超分 GPU P50 为 16.411→17.584 ms，独立留存 2.4.0 官方运行组件。RTX 5070 和 AMD 核显的 FSR 补帧热切换分别通过 18、15 轮，共 774、660 个生成帧，D3D12 错误为 0。RX 7000 的 14 项诊断和 67 项 GPU 进程间检查通过。 [上游版本、证据和硬件范围](<E:/项目/Veyra/reports/runtime-dependency-refresh-20261127/DEPENDENCY-AUDIT.md>)
+
+按需下载更新到 ANR B20 和 sherpa-onnx 2.0.3。实测 B15→B20 官方下载、原设置保持和重开生效，1080p HDR 两版均生成 360 帧，失效为 0。4K60 PQ 软件解码压力回放两版均未持续提交补帧。Parakeet 和 Whisper 用旧缓存升级，保留模型且新版组件验证通过，两个版本分别识别出相同的 4 句文本。Qt Quick 306 项通过、1 项跳过，九种语言无缺失。 [ANR 最终界面](<E:/项目/Veyra/tests/runtime-dependency-refresh-20261127/anr-final-ui/summary.json>) · [语音组件迁移](<E:/项目/Veyra/tests/runtime-dependency-refresh-20261127/asr/upgrade-final/summary.json>)
+
+FFmpeg 编译采用 n9.0.2 和现用 vcpkg 构建配方，保持 PS5 256 slices、D3D12VA 引用池、异步去隔行；保留单独构建的 avfilter 模块。Veyra 用私有 `build-local.py --ffmpeg-9.0.2` 并发 2 编译并对照新旧运行库。两路去隔行各 200 帧通过，H.264 D3D12VA 与 HEVC D3D11VA 的 SDR 软硬解像素对照误差均为 0。应用正常硬解播放 4K60 HEVC PQ，启用 PQ RGB10，字幕和 597 帧 NVENC 导出通过。独立 HDR 像素图的失败来自把 PQ 源提交给只构建 SDR 图的夹具，已用 SDR 像素对照和应用 HDR 入口分别复测。 [构建回执](<E:/项目/Veyra/logs/codex-runtime-dependency-refresh-20261127/build-20261127-103300/receipt.json>) · [FFmpeg 编译记录](<E:/项目/Veyra/logs/runtime-dependency-refresh-20261127/ffmpeg-9.0.2-rebuild.json>) · [HDR 播放](<E:/项目/Veyra/tests/runtime-dependency-refresh-20261127/final-hdr-hevc-ui/engine.log>)
+
+本机测试入口使用独立档案，运行库和模型保留在 Git 外。 [启动测试版](<E:/项目/Veyra/tests/runtime-dependency-refresh-20261127/Start-Veyra-Dependency-Test.cmd>) · [版本清单](<E:/项目/Veyra/reports/runtime-dependency-refresh-20261127/active-runtime-versions.json>)
+
+## 2026-11-27 社区 PR 适配
+
+从本地 main 08d2e28a 开工。对截图中的 20 个 PR 固定上游 head，逐个检查全补丁和当前实现。采用本地新版 PS5/Xbox 键鼠覆盖 #354 功能。接入 #274 的 1080p/1440p 请求和 #376 的自适应超宽预览，并分拆 #384 首页键盘与辅助功能、#331 录制状态和 Unicode 诊断路径。普通预览的三份显示与运动着色器 DXIL 保持字节一致。#382 的独立调度夹具有明显的 RIFE 容量缺口，#316 的旧对照存在读帧尾部上升，继续保留在独立验证范围。 [20 条结果](<E:/项目/Veyra/reports/community-pr-followup-20261127/RESULTS.md>)
+
+使用 tmp/community-pr-followup-20261127/build-local.py 以并发 2 构建程序、Qt Quick、Xbox 协议、PS5 边界、界面契约、字幕和 GPU 测试。正式预览入口实时调整超宽缩放并重启恢复，实画面验证椭圆画框和拖动。Qt Quick 306 项通过、1 项既有跳过，Xbox 160 项通过，九种语言翻译无缺失。4K60 NVENC 固定帧率录制生成 482 帧，0 丢帧。第一次整套 Qt Quick 的蒙版点击被测试窗口截获，关窗后重跑通过。 [最终构建](<E:/项目/Veyra/logs/codex-community-pr-followup-20261127/build-20261127-091734/compile.log>) · [应用验证](<E:/项目/Veyra/logs/codex-community-pr-followup-20261127/app-20261127-091828>) · [CPU 界面验证](<E:/项目/Veyra/logs/codex-community-pr-followup-20261127/cpu-20261127-091213>)
+
+RTX 5070 的两组轮换共 12 轮。GTA 1440p29.97 使用 VFG 2×，四轮基线的 P99 中位 17.038 ms，四轮候选 17.072 ms，超过 50 ms 的间隔从 1 次到 0 次。候选提交 59.66–59.67 FPS，软件统计的单轮最低 1% Low 为 58.16 FPS。120 Hz 输入仍识别 30 FPS 内容。启用超宽模式时四个旋转方向的 GPU 像素位置误差小于 0.00045。Xbox 档位验证使用回环对端，实际主机协商及 Arc XeSS 需要对应硬件。 [回放对照](<E:/项目/Veyra/logs/codex-community-pr-followup-20261127/playback-20261127-090907/summary.json>) · [GTA 复测](<E:/项目/Veyra/logs/codex-community-pr-followup-20261127/playback-repeat-20261127-091521/summary.json>)
+
+## 2026-11-27 鼠标反向响应、死区测试和双摇杆向内推
+
+鼠标新版映射的密集输入改用 6–12 ms 的采样窗口，按鼠标报告周期维持和释放输出。微动和单计数仍覆盖一个游戏帧，长时间停手后再次移动不会混入上一段输入。800 DPI、30 FPS 的报告回放在 125／500／1000 Hz 下，反向到摇杆输出改变方向的四相位均值由 14.0／17.75／18.875 ms 降至 3.0／3.75／3.875 ms，停手回中由 35.0／35.75／36.125 ms 降至 23.0／8.75／8.125 ms。48 组回放保持单计数和慢速跟踪，旧算法 100,000 次对拍无差异。 [输入回放基线](<E:/项目/Veyra/tmp/controller-panel-20261127/mouse-ab/baseline.json>) · [新版回放](<E:/项目/Veyra/tmp/controller-panel-20261127/mouse-ab/candidate.json>)
+
+手动测死区可暂停扫描、微调并按空格保存。自动校准用同一稳定档位内的长间隔亮度对测慢转，区分无有效转动、背景移动和曲线不可靠。指数触及上限、明显提前封顶或与低幅扫描矛盾时保留档案原值。T900 真机以 1440p60 NV12 工作，增强和补帧关闭。PS5 串流手柄给出 5 个有效镜头响应，摇杆发送至画面提交的中位数为 197.9 ms，包含输入传输、游戏和采集呈现路径。此前两次夜景换视角估算分别为 9% 和 28.5%，其中 9% 的指数触及拟合上界。最后一轮真机因窗口被切到后台而退出校准。 [实卡基础播放](<E:/项目/Veyra/logs/codex-controller-panel-20261127/aim-t900/app.log>) · [真机测量及估算](<E:/项目/Veyra/logs/codex-controller-panel-20261127/aim-ps5/app.log>) · [前台复测日志](<E:/项目/Veyra/logs/codex-controller-panel-20261127/aim-ps5-final/app.log>)
+
+T 默认同时向内推两根摇杆，支持步行、驾驶、PS5 和 Xbox，改键在列表和 F2 速查可见。独立测试覆盖两个轴的方向、按住和释放、备用键、实体摇杆优先级及 L3 + R3 共存。旧档案保持四组 33 槽的存储，新增动作保存为独立字段。 [发送与档案夹具](<E:/项目/Veyra/tmp/controller-panel-20261127/inward-sticks>) · [主程序输入回归](<E:/项目/Veyra/logs/codex-controller-panel-20261127/aim-boundaries/remoteplay.log>)
+
+复用 `build/codex-controller-panel-20261127`，并发 2 构建 `veyra_qml_ui`、`veyra_remoteplay_boundary_tests`、`veyra_fg_settings_tests` 和翻译检查。按测试目录布置后 Qt Quick 303 项通过，跳过 1 项可选栅格测试。Xbox 137 项通过，九种翻译无缺失。GPU 回放在补帧关闭时收到亮度样本，恢复 VFG 和原呈现设置的检查通过。测试入口指向本轮构建，校准结果仅写入测试夹具使用的私有档案。GTA 内点火和物理屏幕的鼠标延迟尚未验证。 [构建](<E:/项目/Veyra/logs/codex-controller-panel-20261127/build-20261127-071820/compile.log>) · [界面](<E:/项目/Veyra/logs/codex-controller-panel-20261127/aim-quick/aim-quick.log>) · [GPU 回放](<E:/项目/Veyra/logs/codex-controller-panel-20261127/aim-gpu/assertions.log>)
+
+最终版用 30／60 FPS 和 70／150 ms 模拟回传延迟对照。12 px/s 慢转在夜景底图四组均测得响应，死区估算比真值高 3–4.5 个百分点。普通测试场景的误差最大 1 个百分点。提前封顶、无纹理、静止和切档时短暂移动均被拒绝。 [最终画面夹具](<E:/项目/Veyra/logs/codex-controller-aim-20261127/guarded.log>)
+
+## 2026-11-27 紧凑手柄图和实际键位
+
+参考原版手柄图，把手柄键与实际键鼠映射放在同一个键帽上。图示在 380 px 侧栏中为 296 px，最大 356 px。左右摇杆的按下及四个方向均在图上录键，当前步行或驾驶布局决定显示的映射。通过编辑卡设置备用键，长组合可悬停查看。L3 + R3／LS + RS 留在图示右上，触摸板手势、慢走、菜单摇杆和半油门在列表。
+
+复现 380 × 840 窗口改键后 UI 不再处理事件。键位已经保存，线程栈显示 Flickable 内容高度变化触发宽度调整，重新排列又改变了图和内容的高度。固定留出滚动条位置后，用同一窗口尺寸复测，PS5 与 Xbox 图示的摇杆按下、方向键、备用键和组合键均写入测试档案，并核对了图示即时更新。 [复现线程栈](<E:/项目/Veyra/logs/codex-controller-panel-20261127/compact-ui-marked-ps5-isolated/ui-thread.txt>) · [PS5 100%](<E:/项目/Veyra/logs/codex-controller-panel-20261127/panel-compact-gutter-ps5-default/result.json>) · [Xbox 150%](<E:/项目/Veyra/logs/codex-controller-panel-20261127/panel-compact-gutter-xbox-isolated/result.json>)
+
+复用测试程序，仅同步三个 QML 文件。Qt Quick 通过 302 项，跳过 1 项可选栅格对比，覆盖图上键位、不同平台和宽度、紧凑布局以及滚动条出现前后图宽一致。 [界面回归](<E:/项目/Veyra/logs/codex-controller-panel-20261127/compact-diagram-and-gutter-quick.log>)
+
+## 2026-11-27 手柄图点选和侧栏拖动复修
+
+旧图示的左右标签各占一段宽度，L3 + R3 只在列表。新版手柄图使用内容全宽，实体按键直接开始录入主键，备用键显示在同页的编辑卡。L3 + R3／LS + RS 在图示右上角，步行和驾驶各自保存。手柄壳用普通图像节点绘制，软件模式的未绑定键帽用矩形边框。键位、档案与 F2 速查改用 Veyra 的细滚动条，避免 Windows 默认白条盖住按钮。
+
+原生对照在 125% 缩放捕获到旧版原尺寸的界面短暂被新窗口边缘裁掉。侧栏改为不透明，移除整页平移动画，合并窗口位置和尺寸更新。保持拖边松手时才更新视频尺寸。 [原版实测](<E:/项目/Veyra/logs/codex-controller-panel-20261127/ui-drag-clip-before-125b/result.json>) · [新版实测](<E:/项目/Veyra/logs/codex-controller-panel-20261127/ui-drag-native-fixed-125/result.json>)
+
+Qt Quick 软件绘制 301 项通过、1 项可选栅格对比跳过，九种翻译及占位符无缺项。Windows 播放窗口在 PS5 100% 和 Xbox 150% 下各点录四次，两次均核对了步行主键与驾驶备用键的实际档案写入。把面板从 380 拖到 500，每次只调整一次视频交换链，测试视频持续播放。借用现有构建对象和同一试用入口，新测试程序在同一构建目录。 [PS5](<E:/项目/Veyra/logs/codex-controller-panel-20261127/panel-final-ps5-100/result.json>) · [Xbox](<E:/项目/Veyra/logs/codex-controller-panel-20261127/panel-final-xbox-150/result.json>) · [全量测试](<E:/项目/Veyra/logs/codex-controller-panel-20261127/final-input-and-scroll-qml.log>) · [构建](<E:/项目/Veyra/logs/codex-controller-panel-20261127/panel-interaction-build/compile.log>)
+
+## 2026-11-27 手柄控制侧边面板
+
+从本地 main `08d2e28a` 建立 `codex/controller-panel-20261127`。采集卡、PS5、Xbox 共用连接、方式、键位和手感页。首次选择键鼠会显示默认键位说明及档案选择。右侧工具窗口在宽窗让出视频区域，在窄窗以覆盖模式显示。F2 的编辑入口恢复正在查看的步行或驾驶布局。原 Windows 输入模块区分视频、录键与预览的窗口，档案继续使用原 JSON 格式。 [操作说明](CONTROLLER_PANEL.md)
+
+- 并发 2 运行 `py -3.11 -B -X utf8 E:/项目/Veyra/tmp/controller-panel-20261127/build-local.py E:/项目/Veyra/worktrees/controller-panel-20261127 veyra_qml_ui veyra_qml_quick_tests veyra_remoteplay_boundary_tests veyra_xbox_tests veyra_moonlight_protocol_tests veyra_ui_i18n_tests`。构建通过，后续 QML 调整同步到同一个构建目录。PS5 输入与重连边界通过，Xbox 137 项和 Moonlight 135 项通过。九种翻译均无缺失或占位符错误。 [构建日志](<E:/项目/Veyra/logs/codex-controller-panel-20261127/build-20261127-041202/compile.log>)
+- 程序目录内运行 `veyra_qml_quick_tests.exe -platform offscreen -input ./qml-tests`，297 项通过，1 项可选栅格对比跳过。原生 Windows 测试中的两例美颜按钮坐标测试在 `08d2e28a` 同样失败，使用离屏后通过。PS5 配对、登录 PIN 和 Xbox 登录、选主机通过测试夹具验证。实体主机未联机。 [全量界面日志](<E:/项目/Veyra/logs/codex-controller-panel-20261127/final-staged-quick-tests.log>) · [基线对照](<E:/项目/Veyra/logs/codex-controller-panel-20261127/baseline-native-beauty.log>)
+- 播放同一视频，展开及收回各调一次交换链，视频继续播放。Windows 录键和面板点击保护共通过 12 项。旧档案的 2449 DPI、横向灵敏度、未识别字段及新键位重启后保留。两种主题均检查了 100% 和 150% 缩放。试用入口使用单独的配置和现有程序依赖。 [原生录键与画面](<E:/项目/Veyra/logs/codex-controller-panel-20261127/shipped-keyboard-mouse/result.json>) · [重启](<E:/项目/Veyra/logs/codex-controller-panel-20261127/shipped-profile-reload/result.json>) · [试用入口](<E:/项目/Veyra/tests/codex-controller-panel-20261127/Open controller panel test.cmd>)
+
+## 2026-11-26 实际回放与后续性能对照
+
+- 用原始 1440p H.264 码流循环构造同一段 GTA 实录对照。29.97 FPS 输入加 VFG 2×，旧版 P99 17.011–17.038 ms、提交 1% Low 58.69–58.78 FPS，候选 P99 17.023–17.025 ms、提交 1% Low 58.74 FPS。120 Hz 无损夹具中约 26.6 ms 的长尾可与一次 10.47 ms 软件解码阻塞对齐。用户确认本轮用视频，实体主机未开。 [逐帧对照](<E:/项目/Veyra/logs/codex-github-fixes-20261126/replay>)
+- `96e9ae74` 把截图的 10-bit PQ 解码改为 1,024 项查表，保留原有双精度颜色矩阵和无损 JXR 校验。4K A–B–B–A 保存从 1,229–1,243 ms 降为 698–723 ms。四份文件逐字节相同，PNG 和 JXR 图像回归通过。 [保存计时](<E:/项目/Veyra/logs/codex-github-fixes-20261126/hdr-pq-bench/result.json>) · [整合图像测试](<E:/项目/Veyra/logs/codex-github-fixes-20261126/split-checks-20261126-230934/image.log>)
+- #364 拆开原生、线性和高质量三次缩放的 shader 选择。4K PQ 三次缩放 P95 两轮均降至 0.67–0.68 ms，正反序各 12 组像素逐字节一致。相同原版 DXIL 的线性模式仍测到 P95 尾部升高，候选保留隔离。#316 1084 行补边恢复底边亮度及色度，Read P95 中位增加约 0.071 ms。1082 行单拷贝色度仍错，保留两份证据。#331 的 x64 传输边界修正通过 73 项和私有 4K60 DirectShow 测试，另行保留安装验证分支。 [GPU 分项报告](<E:/项目/Veyra/reports/codex-github-review-20261126/GPU-IMPLEMENTATION.md>)
+- #339 CFR 在 4K NVENC 上通过 30 和 60 FPS 时间戳网格和回放缓冲单测。4K60 录 30 时 VFR、CFR 均写出 363 帧，CFR 须额外转换 364 张随后丢弃的帧。候选留在 `1aa89472`。 [录制 A/B](<E:/项目/Veyra/logs/codex-github-fixes-20261126/cfr>)
+- 测试误写了虚拟摄像机当前用户的两个 DLL 路径。按用户确认恢复到现有 Program Files 组件。后续实测前后核对了 32/64 位 HKCU 和 HKLM 的值及时间戳。 [恢复记录](<E:/项目/Veyra/reports/codex-github-fixes-20261126/CAMERA-REGISTRY-SYSTEM-COMPONENTS.json>)
+- 本地 main 的产品提交 `3b3d3d31` 完成最终 Windows Release 构建，6 个目标用时 129.9 秒。实时翻译回归和 29 项更新回归通过，使用真实 Qt 窗口播放用户实录并提交 269 帧。 [最终构建](<E:/项目/Veyra/logs/codex-github-fixes-20261126/build-20261126-232239/receipt.json>) · [实际播放器测试](<E:/项目/Veyra/logs/codex-github-fixes-20261126/main-final-20261126-232543/result.json>)
+
+## 2026-11-26 GitHub 串流、截图、AMD 和音频修复
+
+- 在首批提交 `5d6f900d` 上接入 #287 Xbox 原生按键修正、#308 MPEG-TS 回零、#307 HTTP 内嵌字幕及 #372 采样率表。串流和音频回归共 16 项通过。MPEG-TS 文件与 HTTP 的前后两轮逐帧 PTS、亮度哈希一致。真实播放器的两个 Matroska 都显示两条字幕，扩展名为 .mkv 的 MP4 跳过扫描。三次本机 HTTP 播放合计提交 512 帧，均无缓冲停顿或重连。 [串流和音频证据](<E:/项目/Veyra/reports/codex-github-fixes-20261126/STREAM-FOLLOWUP.md>)
+- #332 在自动配置时优先匹配同一 Elgato 设备实例的 DirectShow 音源，保留明确指定的端点和关闭音频选项。9 种设备身份组合通过，监听关时录制与回放 PCM 峰值均为 0.25，时间戳连续。已保存为手动关闭的旧配置可在采集页重新选自动。实体 Elgato 仍需复测。
+- #313 只对要截图的原帧记录一次读回，使用同帧的 GPU 栅栏，PNG/JXR 编码移到单个后台任务。4K30 SDR 加 VFG 的截图最长呈现间隔从 285–299 ms 降至 18.5–18.6 ms。4K60 PQ 加 VFG 从 1,335–1,499 ms 降至 10.1–10.2 ms。4K60 PQ 的两秒即时回放由 73–94 帧恢复至 240–241 帧，两轮丢帧计数从 49–58 降为 0。保存耗时仍随图像和磁盘变化。 [SDR/PQ 加 VFG](<E:/项目/Veyra/logs/codex-github-fixes-20261126/screenshot/ab-vfg-results.json>) · [SDR 原画](<E:/项目/Veyra/logs/codex-github-fixes-20261126/screenshot/ab-results.json>)
+- #379 释放 AMD FSR 图上下文时保留已加载的共享模块，RX 7000 异步建立 NR 时保持原画并支持取消。AMD Radeon 核显的八轮 SR/FG 开关、窗口大小变化、关闭和重开均通过，共 304 张有效生成帧，D3D12 调试错误为 0。RX 7000 异步冷启动用长耗时夹具验证 67 项，实际 RDNA3 的推理和缓存仍需同硬件验证。 [FSR 实测](<E:/项目/Veyra/tests/github-amd-recovery-20261126/fsr-amd-delta.log>) · [长耗时夹具](<E:/项目/Veyra/tests/github-amd-recovery-20261126/rdna3-contract.log>)
+- #314 每个文件会话只解析一次 HDR 旁文件的身份。#312 在专业模式打开现有播放列表，快捷键可重绑，阻止与全屏锁定争抢。原生 Windows 播放列表 45 项通过，Qt Quick 总集 270 项通过、1 项既有可选项跳过。 [原生窗口](<E:/项目/Veyra/logs/codex-github-fixes-20261126/playlist/20261126-224420-native-console.log>) · [整体验收](<E:/项目/Veyra/reports/codex-github-fixes-20261126/RESULTS.md>)
+
+## 2026-11-26 GitHub 首批构建、自动去重和采集色度修复
+
+按 [PR 审查方案](<E:/项目/Veyra/reports/codex-github-review-20261126/REVIEW.md>)，从本地 2.2.2 主线 `9d7e1e44` 验证 #305、#334、#371、#306、#309、#304、#346、#349 与 #310。预设应用保留显式关闭的补帧节点，也保留旧预设缺节点和选项缺省时的行为。
+
+窗口播放器完整编译通过，日志 `logs/codex-github-fixes-20261126/build-20261126-215903`。时序单测 555 项、预设 673 项、二次编码设置 23 项通过。独立 G-SYNC Controller 测试退出 0。无 CUDA 头文件的 MSVC 编译在原 stub 明确报 `comparePrevious`，修复后通过。111 个着色器和本次构建一致。
+
+使用用户视频制作 120Hz、30fps 内容的无损回放，用同一 GPU、源和设置逐帧采集 Present。传输帧模式基线 119.90–119.91 FPS、P99 9.341–9.387 ms，候选 119.91–119.92 FPS、P99 9.373–9.389 ms，差值在重复试验波动内。自动去重恢复为约每秒 30 张真实帧，VFG 2X 提交约 60.67 FPS，仍需独立检查 VFG 时限长尾。
+
+测试复现原 v210 打包色度最大误差 68，跨组插值调通后六种采集格式均为 0。4K v210 色彩转换实跑按基线、候选、候选、基线四轮，每轮 160 个 GPU 计时。基线中位数 0.247–0.249 ms、P95 0.377–0.460 ms，候选中位数 0.241 ms、P95 0.248–0.249 ms。完整证据 [回执](<E:/项目/Veyra/reports/codex-github-fixes-20261126/RESULTS.md>)。
+
+## 2026-11-26 实时翻译 ASR 模型安装（#369、#341）
+
+- Windows 旧版 bsdtar 可能把命令行里的非 ANSI 路径转成其他字符。本地源码调用系统 tar 时改用宽字符工作目录及相对归档、输出路径，继续按固定成员提取；归档字节数、SHA-256、落盘提交与成员校验依序完成。区分大小、摘要、工具启动、解压和成员失败；日志记录资产、退出值及有界 stderr，解压可取消且最多等待 10 分钟。无法回退置换时保留旧目录备份。 [上游 bsdtar 报告](https://github.com/libarchive/libarchive/issues/2092)
+- 「实时翻译 → Veyra 音频 → 手动安装」从当前数据目录与选中的模型清单生成实际位置，可打开目录。Whisper 模型放在 live-asr/models/whisper-large-v3-turbo-int8 下；共享运行库目录 runtime-2.0.2 仅放列出的三件 DLL，共用 VAD 放在 live-asr 根。放好后点击「下载模型」检查，已有完整文件可就地采用。
+- 用 E:/项目/Veyra/tmp/github-asr-20261126/probe/run.py 在 Qt 6.8.3/MSVC 上编译产品组件和独立夹具，复用先前核验的上游 6,071,299 字节运行库包。环回 HTTP 与 Windows 11 本机 bsdtar 3.8.9 共通过 12 项，覆盖含中英文与特殊字符的路径、严格成员校验、镜像回退、失败保留、截断、取消和重试。Qt Quick 窄窗专项通过，九语缺译和占位符差异均为零。未取得报告者的 Windows 10/bsdtar 3.5.2 环境，本轮未下载大模型或运行 ASR DLL。 [下载夹具](<E:/项目/Veyra/logs/github-asr-20261126/asset-probe-run.log>) · [Qt Quick](<E:/项目/Veyra/logs/github-asr-20261126/qml-asr-result.log>)
+
+## 2026-11-26 主机键鼠映射第一批试用
+
+从本地 main `9d7e1e44` 建立 `codex/keymap-feel-xbox-20261126`。PS5 画面提示限时五秒，增加 F2 速查、按实际键位显示切换操作、释放键与速查键冲突检查、动作备注。旧档案保留手感与键位，速查遇到已占用的 F2 选未绑定的备用功能键。
+
+本轮构建命令为 `py -3.11 -B -X utf8 scripts/acceptance/build-recording-handoff.py --task codex-keymap-feel-xbox-20261126 --root "E:/项目/Veyra/worktrees/keymap-feel-xbox-20261126" --jobs 2 --timeout 880 veyra_qml_ui veyra_qml_quick_tests veyra_ui_i18n_tests`。MSVC 链接和 pkg-config 对 E 盘 Unicode 参数出现编码问题，采用现有 `C:/veyra-deps` 兼容连接后通过。产物为 `E:/项目/Veyra/build/codex-keymap-feel-xbox-20261126`，私有试用为 `E:/项目/Veyra/tests/codex-keymap-feel-xbox-20261126`，日志为 `E:/项目/Veyra/logs/codex-keymap-feel-xbox-20261126`。同步 111 个着色器并复核一致。
+
+QML 提示、速查、窄窗与 4K 几何及编辑器验证通过。九种语言缺译与占位符错误均为零。Moonlight 135 项及 PS5 输入边界通过。用户确认切换前台后，真实 2560×1440 全屏验证 F2 开关速查时 W 仍生效，F1 释放锁定，提示超时后视频窗口恢复矩形。记录与中英截图见 `E:/项目/Veyra/reports/codex-keymap-feel-xbox-20261126/FIRST-BATCH.md`。
+
+第二批将键鼠捕获与状态采样移出 Qt 线程。旧档案维持旧曲线和转向设置，新建和重置瞄准按 800 DPI 和游戏曲线补偿初始化。回放 100,000 次采样与旧算法逐样本一致。30 FPS 的模拟跟枪波动由 0.408 降至 0.029，满杆占比由 61.1% 降至 0%。PS5 发包采样夹具在无界面心跳的 10.2 秒内测了 1,000 个按键边沿，按键 P50/P95/最大值为 2/2.5/2.5 ms。输入、转向与混合验证使用软件夹具。
+
+同目录构建 `build-20261126-200610` 通过，PS5 边界复测记录在 `stage2-input-boundary.log`。旧测试对切换布局后清空 W 的期望随行为更新。Qt Quick、Moonlight 和翻译的第二批日志在 `stage2-*.log`，鼠标回放数据见 `mouse-replay.json`。
+
+第三批在映射内提供手动死区、自动校准、甩枪补偿和低延迟开关。自动校准及延迟诊断启用时才在呈现命令中生成 256×144 亮度图，使用三槽异步读回，CPU 工作线程估算画面位移。临时补帧、低队列、同步设置使用播放设置事务，不写用户首选项。构建 `build-20261126-201954` 通过并生成 `ConsoleAimLuma.dxil`。合成曲线还原 18% 死区、2.0 响应曲线，100 个速度点误差在浮点舍入范围，2.3 px 水平位移测得 2.112 px，重复图像丢弃，手动确认和取消回中通过。见 `stage3-input-boundary.log`、`stage3-quick-*.log` 和 `stage3-i18n.log`。曲线模型和测时夹具不代替实体游戏校准。
+
+第四批把完整 Xbox 串流和采集卡的 Xbox 手柄控制接到同一发送线程。手柄控制请求 720p 保活档，收到的音视频立即丢弃并以抵达时间回报保活画面，采集卡负责实际音画。账号和主机选择复用 Xbox 页，后台转发为单独设置。采集卡与完整 Xbox 串流切换时，连接线程等待手柄会话关闭。Xbox 使用自己的按键图示，支持通用档案和 Xbox 专用档案。原生键鼠是默认关闭的实验选项。
+
+`veyra_xbox_tests` 以脚本 HTTPS 和本机 WebRTC 对端验证设备档、原生键鼠、保活反馈和并发关闭。104 项通过。无账号夹具验证了手柄会话失败显示、替换后停止和目标释放。Qt Quick 全量 279 项通过、1 项跳过，Moonlight 135 项通过，3527 条词条的九语缺译和占位符错误都是零。日志为 `stage4-*.log`。私有 Xbox 界面夹具新建 800 DPI 档案后，复核 PS5 旧档的按键和灵敏度字段相同。
+
+用 `veyra_fg_settings_tests.exe console-probe-60.mp4 <输出目录> console-scope` 运行 960×540、60 FPS 视频，亮度采样取得 5 个运动样本。真实 VFG 2× 正常生成，进入低延迟时暂停，释放后恢复原 VSync 和 VFG 2×，补帧开关两阶段均应用并正常退出。日志为 `console-gpu/assertions.log` 和 `console-gpu/engine.log`。尚需实机验证 PS5 和 Xbox 手感、Xbox 保活分辨率及长连、HDMI 音画、实体手柄分配和原生键鼠响应。
+
+## 2026-11-26 2.2.2 主线整合
+
+盘点 52 个工作树和 84 个本地与远端引用。Antigravity 的 `72cc0161` 已直接提交到本地 main。同步当前发布仓库的远端 `c4c4be1f`。Claude 光流 `7bacdb02`、回放与麦克风 `6061d901`、低延迟 `d4be12d2` 及后续缩放、国际化和虚拟摄像机均已进入主线。准星单独分支和 HUD 单独分支的产品改动已经由 PS5 稳定分支携带，采集音频旧 PR 的等价修复为 `51591bc8`。保留 11 个有本地改动的工作树、原分支和暂停的实验。分支清单为 `E:/项目/Veyra/reports/codex-main-integration-20261126/branch-inventory.json`。
+
+从 `72cc0161` 建隔离整合分支。合入 `ff2e3161`、用户已测试的 2.2.2 双键位差异、采集重连 `225bc8df` 和软件内更新 `fa75f7b4`。字幕颜色保留新版色板与 RGB 调节。启动器沿用 Antigravity 的诊断和现有更新的共享进程锁。补齐九语词库并明确标注五处启动前双语诊断。最终送显代码没有恢复已撤回的「跟手优先」实验。
+
+`tmp/codex-main-integration-20261126/build-local.py` 完整编译主程序及相关测试，首轮用时 384.4 秒，日志 `logs/codex-main-integration-20261126/build-20261126-005451`。Qt Quick 271 项、Moonlight 135 项通过。实例恢复、更新验证、PS5 输入、采集启动与格式能力通过。模拟采集驱动阻塞、退出、释放和无视频四组通过。NR 与 VFG 2× 回放提交 300 张原帧、300 张生成帧，fgInvalid 为 0。VFG 字幕保护夹具检查 64 张原帧和 8 张生成帧，D3D12 调试错误为 0。同步并校验 111 个着色器，实启打开 PS5 键鼠和实时翻译面板。独立启动夹具首轮更正版本记录的两个 LF 后复测通过。
+
+私有签名夹具验证准备更新、从 2.2.1 重启到 2.2.2、保留显式 data-dir，以及新版主程序缺失时回退 2.2.1。首次核对补齐新版的进程专用备用日志，最终结果在 `logs/codex-main-integration-20261126/acceptance/restart-final`。测试密钥与回环端口从构建配置撤除后重新编译通过。所有测试日志见同任务 `acceptance`，运行目录在同任务 `tests/app`。现场 PS5、Elgato 实卡及公开发布流程仍待各自验收。
+
+## 2026-11-24 软件内更新进度与立即重启
+
+- 从 `main` 的 `bc59d457` 建立 `codex/in-app-update-restart-20261124`。关于页点击「立即更新」后打开进度弹窗，下载按实际字节显示。下载通过校验后在后台完成复验、解压、文件检查和私有配置启动验证，界面按实际阶段推进。点「稍后」保留已准备的版本，导出完成后可点「立即重启」。
+- 重启继续使用现有启动器的退出码和安装锁。在锁内切换活动版本记录，重启进程等锁释放后打开原启动入口。启动器可回退，显式 `--data-dir` 会带到重启后的进程。
+- 正式配置 `2.2.1` 使用 `build-recording-handoff.py --task codex-in-app-update-restart-20261124 --label 2.2.1 --jobs 2` 构建 `veyra_qml_ui` 和 `veyra_update_checker_tests`，104.7 秒通过。Qt Quick 261 通过、0 失败，1 项既有可选截图对比跳过。更新测试 29 通过，九语词库缺失与占位符异常均为零。首轮 UI 夹具修正了 staged QML 路径和信号名冲突。 [Qt Quick](<E:/项目/Veyra/logs/codex-in-app-update-restart-20261124/qml-quick-full.log>) · [更新测试](<E:/项目/Veyra/logs/codex-in-app-update-restart-20261124/update-checker-production-tests.log>)
+- 用私有签名的 2.2.1→2.2.2 回环 ZIP 跑完整下载、准备和自动重启。NVIDIA 用正式 2.2.1 根启动器，旧窗口关闭至新版提示更新完成约 2.3 秒，并通过缺失主程序的自动回退。AMD 用正式 2.2.0 根启动器，验证镜像失败转直连、普通退出后仍从旧版打开、恢复待重启版本以及自定义配置和 LUT 保留。补测无效签名、损坏 ZIP 和探针启动失败均保留活动版。首轮夹具修正换行断言及重启进程可能使用的 PID 后缀日志匹配。 [NVIDIA](<E:/项目/Veyra/logs/codex-in-app-update-restart-20261124/restart-NVIDIA-verified.log>) · [AMD](<E:/项目/Veyra/logs/codex-in-app-update-restart-20261124/restart-AMD-deferred-verified.log>)
+- 源码、构建、测试、日志和临时夹具分别位于 E 盘的同名 `worktrees`、`build`、`tests`、`logs`、`tmp` 子目录。验证使用私有配置和本机回环源。递归清理命令被工具策略拦截，解压夹具保留在任务目录。
+
+## 2026-11-24 PS5 鼠标瞄准和快速转身
+
+- 复核用户测试配置为横纵 6×、曲线 2.5、死区补偿 0。旧版以 32,000 counts/s 为速度基准，并将整段轴输出做 2.5 次幂。1,000 counts/s 实际只推 1.52% 右杆。以 XY-CtoPS5 的分速增益为参考，在现有报告时间采样上加入慢移和快转两个区域。瞄准曲线只调整前 30% 偏转，快段回到线性。输入过滤阈值和输出死区补偿分别可调。
+- 新增快速转身倍率、输入死区和仅重置鼠标手感入口。版本 1 旧配置仍可读取，已有键位和用户显式参数沿用。新配置或手感重置采用 1× 横纵、3.6× 快转倍率、15% 死区补偿和 0% 输入过滤。重置保留已选的控制方式和鼠标控右杆开关。 [参考实现及许可证](<../THIRD_PARTY_NOTICES.md>)
+- 从 Git 取旧版 MouseStick 与新版并行回放 6 档恒速相对输入。原测配置在 125 / 1,000 counts/s 的轴输出从 0.01% / 1.52% 变为 10.15% / 100%。新默认在 125 / 1,000 / 1,500 counts/s 分别为 17.12% / 71.15% / 100%。XY-CtoPS5 GTA6 预设对照为按源码计算的恒速目标。PS5 实际游戏转向未测。 [回放数值](<E:/项目/Veyra/logs/codex-ps5-keyboard-mouse-20261124/turn-response-ab.csv>)
+- 复用同名构建及单一测试目录，用 `build-recording-handoff.py --task codex-ps5-keyboard-mouse-20261124 --label 2.2.1-ps5-input-test --jobs 2` 构建播放器及相关测试共 5 个目标。PS5 边界回归在 1,000 counts/s 下对比 125 和 1,000 Hz，共 243 次采样，未饱和且一致。另测快转倍率、输入死区边界、对角限幅和 27 组曲线单调性。Qt Quick 262 项、Moonlight 协议 135 项通过，9 种语言无缺译和占位符错误。保留旧测试入口，新构建和运行目录 SHA-256 一致。 [构建](<E:/项目/Veyra/logs/codex-ps5-keyboard-mouse-20261124/build-20261124-190507/receipt.json>) · [PS5 边界](<E:/项目/Veyra/logs/codex-ps5-keyboard-mouse-20261124/turn-boundary.txt>) · [界面回归](<E:/项目/Veyra/logs/codex-ps5-keyboard-mouse-20261124/turn-quick.txt>)
+- Windows 英文窗口实拖快转倍率和输入死区至 5.4× / 3.5%。重启至中文窗口读回，再点击手感重置，原 Ctrl+J 和关闭鼠标控右杆的状态均保留。验证用 `tmp/codex-ps5-keyboard-mouse-20261124/turn-native-en-profile` 夹具，原测试配置哈希保持一致。 [原测试入口](<E:/项目/Veyra/tests/codex-ps5-keyboard-mouse-20261124/Open PS5 keyboard test.cmd>)
+
+## 2026-11-24 PS5 改键弹窗与鼠标顿挫
+
+- 在现有键鼠试用分支复现点叉键时弹窗关闭。遮罩改为只接收面板外的点击，手柄按键使用与现有按钮一致的按下和释放判定。用新版 Windows 窗口实点叉键和「改键」，录入 Ctrl+J、鼠标右键，验证 Esc 取消录键、输入预览进入与退出、面板外点击关闭。重启后在实际界面读到两个绑定。测试使用任务私有配置。
+- 鼠标以相对运动报告时间估算右摇杆速度，由 PS5 串流和仅手柄控制的现有发送端采样。采样跨过正常报告间隔并渐回中。保留用户原有灵敏度、死区、曲线和绑定。失焦立即释放手柄，界面心跳超过 100 ms 时同样回到中立输入。实体手柄与 Moonlight 走原来的输入方式。
+- 在同一恒速 125 Hz 输入、7/11 ms 界面心跳以及 40 ms 心跳暂停的模拟中，243 次提交侧采样的横轴范围从 7826–13649 收敛为恒定 9881。实际 PS5 队列测试中，125 Hz 与 1000 Hz 的 243 次采样全部一致。覆盖松手回中、再移动、键盘覆盖右摇杆、失焦和批次合并。PS5 真机游戏手感未测。 [旧新对比](<E:/项目/Veyra/logs/codex-ps5-keyboard-mouse-20261124/followup-mouse-ab.txt>) · [PS5 边界](<E:/项目/Veyra/logs/codex-ps5-keyboard-mouse-20261124/followup-boundary.txt>)
+- 复用原来的构建目录和测试程序，使用 `build-recording-handoff.py --task codex-ps5-keyboard-mouse-20261124 --label 2.2.1-ps5-input-test --jobs 2` 构建 5 个目标，耗时 87.7 秒。Qt Quick 262 项通过，Moonlight 协议 135 项通过，9 种语言无缺译和占位符错误。已核对测试启动器的原映射配置 SHA-256 不变。测试配置及比较夹具在同名 E 盘 tmp 目录。 [构建](<E:/项目/Veyra/logs/codex-ps5-keyboard-mouse-20261124/build-20261124-092754/receipt.json>) · [界面回归](<E:/项目/Veyra/logs/codex-ps5-keyboard-mouse-20261124/followup-quick.txt>) · [启动测试](<E:/项目/Veyra/tests/codex-ps5-keyboard-mouse-20261124/Open PS5 keyboard test.cmd>)
+
+## 2026-11-24 PS5 键鼠映射试用版
+
+- 从本地 main bc59d457 开 codex/ps5-keyboard-mouse-20261124。在 PS5 串流和采集卡的 PS5 手柄控制页接入可点击的 DualSense 手柄图。26 个位置可绑定键盘、修饰键组合、鼠标键及滚轮。支持自动保存、恢复默认和离线输入预览，默认仍用实体手柄。触摸板提供按下动作。
+- 用现有 PS5 手柄状态队列发送数字和摇杆输入。实体手柄和键鼠由用户切换，画面点击开始锁定，Esc 或失焦释放。键鼠和 Moonlight 共用 Windows Raw Input 入口，保留 Moonlight 原有协议和快捷键。鼠标映射到右摇杆，支持横纵增益、死区补偿、曲线、平滑和纵向反转。 [Steam Input](https://partner.steamgames.com/doc/features/steam_controller/input_source_modes?language=english) · [reWASD](https://www.help.rewasd.com/basic-functions/advanced-mouse-settings.html) · [Better xCloud](https://better-xcloud.github.io/mouse-and-keyboard/)
+- 用 build-recording-handoff.py --task codex-ps5-keyboard-mouse-20261124 --label 2.2.1-ps5-input-test --jobs 2 构建播放器、Qt Quick、PS5 边界、Moonlight 协议和 i18n 测试。第一次配置遇到 pkg-config 的中文依赖路径，重试时链接器响应文件也遇到路径编码问题。使用现有 C:/veyra-deps 兼容入口给相关依赖传入 ASCII 路径后构建通过，耗时 151.8 秒。保留 E 盘依赖实体及现有入口。 [构建回执](<E:/项目/Veyra/logs/codex-ps5-keyboard-mouse-20261124/build-20261124-053437/receipt.json>)
+- Qt Quick 的 453 px 夹具重现了手柄图超出弹窗宽度，解除弹窗预设最小宽后修复。全量 261 项通过，1 项已有的独立栅格截图对照未运行。PS5 离线边界回归覆盖快按快放、组合键松手、焦点释放和鼠标批次差异，Moonlight 协议 135 项通过，9 种语言缺译和占位符错误均为 0。 [Qt Quick](<E:/项目/Veyra/logs/codex-ps5-keyboard-mouse-20261124/quick-all.txt>) · [PS5 边界](<E:/项目/Veyra/logs/codex-ps5-keyboard-mouse-20261124/remoteplay-boundary.log>) · [Moonlight](<E:/项目/Veyra/logs/codex-ps5-keyboard-mouse-20261124/moonlight-protocol.txt>)
+- 单一测试运行目录派生自已校验的 2.2.1 NVIDIA 便携运行时，程序、QML、着色器与翻译来自本轮。构建和验证使用任务自己的临时目录及配置。实际程序打开编辑器并截图。为避开正式版占用的桌面，保存和重启测试使用实际 Qt Bridge 与 SDK 中匹配版本的 offscreen 插件。确认清除映射、启用键鼠、横向 2.4 倍和反转完成保存，重启读回参数，并读出夹具写入的 Ctrl+J 键位。系统前台物理录键和 PS5 真机手感未测。本轮仅在试用分支提交。 [保存](<E:/项目/Veyra/logs/codex-ps5-keyboard-mouse-20261124/persistence-save.log>) · [重启](<E:/项目/Veyra/logs/codex-ps5-keyboard-mouse-20261124/persistence-restore.log>) · [界面](<E:/项目/Veyra/reports/codex-ps5-keyboard-mouse-20261124/PS5-mapping-zh-CN-1120x760.png>) · [启动](<E:/项目/Veyra/tests/codex-ps5-keyboard-mouse-20261124/Open PS5 keyboard test.cmd>)
+## 2026-11-24 准星重影与框内补帧保护
+
+- 以本地 main bc59d457 为基线。列表和节点的「准心/HUD 保护」选择「框内 · 手绘区域」后就地显示绘图、红框、移动与羽化。全效果剔除从画质页和新增节点菜单撤下，加载旧链时把几何移到补帧节点，重接旧节点的前后连线。NR 局部保护仍使用独立数据。矩形和椭圆沿用既有预设字段。
+- 首帧对亮圆点做空间识别，生成前清理两个原帧里的主体和抗锯齿边缘。短时间内允许稳定圆点经过亮背景，两条轴向轮廓仍需匹配。1440p 自动中心的笔画搜索半径从 40 增至 45 像素，圆点探针从 4 增至 5 像素。强光时用小圆形边缘混合稳定圆点，手选区域用同一套识别与合成，回贴沿已确认的笔画。绘图区域的背景继续补帧，真实帧和画质增强保持其原链路。
+- 本机 VFG 使用用户 2560×1440、160 张源帧的原录屏，对照与 2.2.1 正式包一致的 5 个准星着色器。2× 中、高档各 159 个有效生成帧，按圆点模板筛查额外准星分别从 1、2 张降到 0、0。首张输入清理 32 个核心像素，160 张输入都有已清理的准星核心。高档 4× 验证 477 个有效生成帧。中心背景环带的大面积锁帧为 0。去除准星的诊断对照 160 张均无错误确认。 [圆点对照](<E:/项目/Veyra/reports/codex-reticle-fg-20261124/current-reticle-template-comparison.png>) · [逐帧模板](<E:/项目/Veyra/reports/codex-reticle-fg-20261124/current-reticle-template-screening.json>) · [背景](<E:/项目/Veyra/reports/codex-reticle-fg-20261124/current-background-metrics.json>)
+- 在同一动态背景上加入偏心折线准星。初轮手绘窗口已保住主体，亮背景上仍有淡边复制，随后把已识别的变化笔画和窄羽化边也从补帧输入清掉。过滤到框外的大明显色组件由 13/159 张降至 0/159 张，其中两个及以上组件由 10 张降至 0。最差一帧的主体着色保留率从 0% 到 84.7%，统计排除起始 4 张。VFG、DLSS 的快速十字线各 119 张主体均完整，极端合成运动仍有少数残留像素。 [异形对照](<E:/项目/Veyra/reports/codex-reticle-fg-20261124/manual-chevron-comparison.png>) · [形状检测](<E:/项目/Veyra/reports/codex-reticle-fg-20261124/shape-coverage.json>) · [偏移标记](<E:/项目/Veyra/reports/codex-reticle-fg-20261124/manual-artifacts.json>)
+- 构建使用 build-recording-handoff.py --task codex-reticle-fg-20261124 --label 2.2.1-reticle-test --jobs 2。首次构建 425.3 秒，最终增量 15.6 秒，单一试用目录核对全部 108 个着色器。效果链、预设库和翻译检查通过，九语缺译与占位符错误为 0。Qt Quick 在补齐测试目录后 257 通过，0 失败，0 跳过。首次离屏窗口 16×16，达不到绘图最小像素阈值。改用 Windows 原生窗口复测，矩形、椭圆、拖动、补帧页原位、切换自动和重启恢复通过。实播和 2× 两档实际导出均走 VFG，各导出解码 320 张。 [构建](<E:/项目/Veyra/logs/codex-reticle-fg-20261124/build-20261124-090518/receipt.json>) · [Qt Quick](<E:/项目/Veyra/logs/codex-reticle-fg-20261124/qml-all.txt>) · [原生编辑](<E:/项目/Veyra/logs/codex-reticle-fg-20261124/native-ui-draw-engine.log>) · [重启](<E:/项目/Veyra/logs/codex-reticle-fg-20261124/native-ui-restore-engine.log>) · [导出](<E:/项目/Veyra/reports/codex-reticle-fg-20261124/export-verified.json>)
+- 使用本机显卡、SDR 文件与测试夹具，现场采集和其他游戏布局待核验。已回收本轮生成的 33 个 RGBA 对照中间文件，合计 5.21 GiB 文件数据，保留录屏原件、测试程序、日志和对照图。 [启动试用版](<E:/项目/Veyra/tests/codex-reticle-fg-20261124/Open reticle test.cmd>) · [清理回执](<E:/项目/Veyra/reports/codex-reticle-fg-20261124/scratch-cleanup.json>)
+
+## 2026-11-23 2.2.1 正式发布
+
+- 应用和对应源码标签指向 `b9cc86aa`。正式包继续使用 `b111dec5` 已验收的产品构建。包与版本标签之间只有文档差异。核对从旧 GitHub main 新增的 2,216 个可达对象，未发现新增的运行库、模型、私有媒体或配置文件。
+- 发布页收齐 2.2.0 以来的中英文更新、硬件与测试条件、17 项社区 PR，并感谢大理喜鹊（[SAOG0721/Magpie](https://github.com/SAOG0721/Magpie)）提供部分优化与性能分析。README 更新版本摘要和下载链接。双二维码、作者主页及零起点教程已核对。
+- 正式发行资产写入 `E:/项目/Veyra/releases/codex-release-2.2.1-20261123-publish`。依据验收包逐文件重打安装器和便携包，保留产品二进制和依赖。每个 GPU 包核对 108 个着色器。Windows 安装器 Authenticode 状态为 `NotSigned`，两个 ZIP 的 Ed25519 更新清单重新签名并验签。两套便携包解压实播，AMD 安装、播放和卸载通过。
+- 用公开 2.2.0 更新器应用正式签名的 NVIDIA 2.2.1 ZIP。安装后从旧启动入口实测打开 2.2.1，测试预设、偏好和 LUT 保持原哈希。旧程序目录保留，活动目录逐文件匹配新包。试验预设辅助程序第一次用了错误的 MSVC CRT，改成与项目一致的 `/MT` 后通过。
+- `git push --atomic` 推送 main 与两个标签。用 `gh release create --draft` 和 `gh release upload` 暂存资产，比对正文及 GitHub 的每个 SHA-256 后，先公开源码页，再公开主发行并设为 Latest。主发行 6 项、对应源码 5 项全部验证公开下载，二维码与 README 也通过公开读取核对。临时安装/解压副本已回收。 [GitHub Release](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.1) · [对应源码](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.1-sources) · [远端核验](<E:/项目/Veyra/reports/codex-release-2.2.1-20261123-publish/GITHUB-PUBLIC-VERIFICATION.json>)
+
+## 2026-11-23 2.2.1 录制与 GPU 性能修复重打包
+
+- 从已验收的 2.2.1 `9e428c54` 继续，移植 Asphalt 报告确认的三项行为到现有共享链路。录制和回放以源尺寸判断换段，编码尺寸向上补齐偶数，已有单次 NV12/P010 转换延展最右列和最下一行。调色仅在需要清晰度或正向去朦胧时计算低分辨率统计。双超分首段模型旁路时以实际首段输入直接降采样，省去 RGBA16F 中间纹理和同尺寸复制。
+- 用 WGC 窗口夹具在 RTX 5070 复现旧版拒绝 639×359。新版覆盖奇宽、奇高、宽高均奇、偶数原尺寸及即时回放。5 个 HDR 和 4 个 SDR MP4 各解码 72 帧，共 648 帧。抽查补齐列/行的解码亮度差 P95 为 0。SDR 路径覆盖 NVENC 与 Media Foundation。Asphalt 原场景和 300 Hz 矩阵为附件中的历史数据。 [HDR 解码](<E:/项目/Veyra/reports/codex-2.2.1-asphalt-performance-20261123/recording-decode.json>) · [SDR 解码](<E:/项目/Veyra/reports/codex-2.2.1-asphalt-performance-20261123/recording-sdr-decode.json>)
+- 用旧版产品静态库和着色器与本轮构建对拍。实时切换纹理、清晰度和去朦胧的 SDR/P010 PQ 各 8 个 FP16 样本逐字节一致，D3D12 调试层 0 错误。双超分 31 组通过，同尺寸 DLSS/FSR 旁路的三帧只执行三次后段模型，首段线性误差最大 0.000488，正常放大仍执行两段。FSR 运动测试 6 组通过。 [调色对拍](<E:/项目/Veyra/reports/codex-2.2.1-asphalt-performance-20261123/color-detail-ab.json>) · [双超分](<E:/项目/Veyra/reports/codex-2.2.1-asphalt-performance-20261123/dual-sr-check.json>)
+- `build-recording-handoff.py --task codex-2.2.1-asphalt-performance-20261123 --label 2.2.1 --jobs 2` 复用 `E:/项目/Veyra/build/codex-magpie-perf-20261122`，31 个目标通过，产品和源码 ZIP 对应 `b111dec5`。第一次编译的 `firstVideoSr` 作用域错误已纠正。源码确认 CRLF 来自归档过滤，按 LF 重新生成并维持上一份源码包对项目宣传视频的排除。 [构建回执](<E:/项目/Veyra/logs/codex-2.2.1-asphalt-performance-20261123/build-20261123-212936/receipt.json>) · [源码清单](<E:/项目/Veyra/reports/codex-2.2.1-asphalt-performance-20261123/SOURCES.json>)
+- 25 组通用回归通过，含 Qt Quick 257 项。录制回放缓冲 37 项，视频 AI 设置 299 项。实际 HEVC 导出 540 帧解码通过，用户原录屏的 VFG 中、高档各导出并解码 320 帧。 [回归](<E:/项目/Veyra/reports/codex-2.2.1-asphalt-performance-20261123/test-results.json>) · [HEVC](<E:/项目/Veyra/reports/codex-2.2.1-asphalt-performance-20261123/hevc-export-check.json>) · [VFG](<E:/项目/Veyra/reports/codex-2.2.1-asphalt-performance-20261123/vfg-final-decoded.json>)
+- 四个 2.2.1 成品放在 `E:/项目/Veyra/test-packages/codex-2.2.1-asphalt-performance-20261123`。两套各核对 108 个着色器，解压后分别核验 1,806 和 2,430 个文件并实播。AMD 安装夹具走完安装、实播和卸载。NVIDIA 安装器完成构建和静态校验。更新清单重新签名并验签，安装 EXE 的 Authenticode 状态为 `NotSigned`。已回收本轮解压重复副本，保留构建、包、源码和验收证据。 [最终包实测](<E:/项目/Veyra/reports/codex-2.2.1-asphalt-performance-20261123/packaged-smoke.json>) · [成品 SHA-256](<E:/项目/Veyra/test-packages/codex-2.2.1-asphalt-performance-20261123/SHA256SUMS.txt>)
+
+## 2026-11-23 2.2.1 本地整包
+
+- 核对 `v2.2.0` 到构建提交 `f6ba1f22` 的 119 个提交和 52 个本地分支。2.2.0 后的 23 个开发分支均已进入构建历史。包内包含准星形状保护、播放条按钮布局、节点参数同步和视频降噪的最终提交。 [分支核对](<E:/项目/Veyra/reports/codex-build-2.2.1-final-20261123/branch-inventory.json>) · [双语更新说明](RELEASE_NOTES_2.2.1.md)
+- 在 `E:/项目/Veyra/build/codex-magpie-perf-20261122` 使用 `build-recording-handoff.py --task codex-build-2.2.1-final-20261123 --label 2.2.1 --jobs 2` 构建 25 个目标。播放器、启动器和更新工具的产品版本均为 2.2.1。两套包各对照构建产物核验 108 个 DXIL。9 种语言的缺译和占位符错误均为 0。对应源码和依赖源码的哈希已核对。 [构建回执](<E:/项目/Veyra/logs/codex-build-2.2.1-final-20261123/build-20261123-105845/receipt.json>) · [源码核验](<E:/项目/Veyra/reports/codex-build-2.2.1-final-20261123/SOURCES.json>)
+- 私有配置下运行 25 组回归，全部通过。Qt Quick 257 项，更新组件 29 项，虚拟摄像机 GPU 523 项。初次脚本重复复制刚退出的测试程序时遇到 Windows 文件共享锁，改用独立的测试目录且每个 exe 只复制一次后完整重跑。NVIDIA 和 AMD 便携 ZIP 分别核验 1,806 和 2,430 个文件，从解压结果验证播放和字幕窗口。AMD 安装版完成安装、播放和卸载。NVIDIA 安装器做构建和文件检查。 [回归](<E:/项目/Veyra/reports/codex-build-2.2.1-final-20261123/test-results.json>) · [整包实测](<E:/项目/Veyra/reports/codex-build-2.2.1-final-20261123/packaged-smoke.json>)
+- 用用户的 1440p 游戏录屏执行 VFG 2× 中档和高档。每档生成 159 帧，导出的 60 FPS 结果各解码 320 帧。此前对同一准星实现的逐帧对照显示中央背景锁帧由每档 75 降到 0，片头还有个别单准星残影。采集回归使用夹具，实体采集卡未跑。 [最终导出核验](<E:/项目/Veyra/reports/codex-build-2.2.1-final-20261123/vfg-final-decoded.json>) · [准星逐帧报告](<E:/项目/Veyra/reports/codex-vfg-crosshair-local-blend-20261123/FINAL.md>)
+- 四个成品包、更新索引、校验和及对应源码在 `E:/项目/Veyra/test-packages/codex-build-2.2.1-final-20261123`。在线更新清单使用现有 Ed25519 信任根签名，成品索引签名和两个 ZIP 的 SHA-256 均已复核。两个安装 EXE 的 Authenticode 状态是 `NotSigned`。构建、测试和打包输出在本轮同名 E 盘子目录。临时 staging 和解压副本保留，工具策略拦截了递归清理。 [成品哈希](<E:/项目/Veyra/test-packages/codex-build-2.2.1-final-20261123/SHA256SUMS.txt>) · [资产检验](<E:/项目/Veyra/reports/codex-build-2.2.1-final-20261123/ASSETS.json>)
+
+## 2026-11-23 视频降噪
+
+- 移植 Magpie 的 Anime4K Bilateral Mean，使用 5×5、单帧 D3D12 计算。亮度和彩噪初始强度分别为 20% 和 60%。列表卡片默认关闭，节点可独立添加，强度可实时调整。列表在源尺寸运行并先于调色、超分和补帧，节点按实际有效接线运行。SDR 与 P010 HDR 使用各自的阈值，保留线性工作域中的高光和负通道。新增一个 8,152 字节的着色器。 [来源及许可证](THIRD_PARTY_NOTICES.md)
+- 预设 v26 和会话 v21 只在存在降噪节点时写入新版数据。首次保存走 `.video-denoise` 旁文件，旧文件字节不变。列表、节点、未连接草稿、单个预设导出导入及重启回归通过。GPU 渲染时可以关闭效果。关闭没有该 pass，双零强度与关闭的像素结果一致。 [预设检查](<E:/项目/Veyra/logs/codex-video-denoise-20261123/presets.log>) · [节点重启](<E:/项目/Veyra/logs/codex-video-denoise-20261123/gui-restore-engine.log>)
+- RTX 5070 与 AMD 核显均通过 SDR、P010 测试及 D3D12 错误检查。RTX 5070 的暗部噪声 RMS 分别降低 34.2% 和 24.8%，SDR 一像素准星最大误差 0，HDR 峰值与负通道极值一致。开启降噪和调色时，6 块图像拼接与全图逐字节一致。 [SDR](<E:/项目/Veyra/logs/codex-video-denoise-20261123/gpu-denoise-sdr.log>) · [P010](<E:/项目/Veyra/logs/codex-video-denoise-20261123/gpu-denoise-hdr.log>) · [AMD](<E:/项目/Veyra/logs/codex-video-denoise-20261123/gpu-denoise-hdr-amd.log>) · [拼图](<E:/项目/Veyra/logs/codex-video-denoise-20261123/gpu-tiled-image.log>)
+- 用用户原录屏在 1.823054 秒停到同一帧做 A/B，并实跑 NIS 加 VFG 中档 2× 和准星保护。降噪叠加链提交约 60 FPS。降噪独立实播两段逐帧变化的 60 FPS 测试片，1080p 和 4K 均提交 60 FPS。降噪 GPU P95 分别为 0.114 ms 和 1.516 ms，各 60 个采样；4K P010 单独 GPU 夹具 P95 1.781 ms，72 个采样。NVENC 导出工作进程真实执行降噪，产物 2560×1440、160 帧全部解码。 [实播 A/B](<E:/项目/Veyra/reports/codex-video-denoise-20261123/gameplay-center-ab.png>) · [1080p60](<E:/项目/Veyra/logs/codex-video-denoise-20261123/gui-playback-1080-engine.log>) · [4K60](<E:/项目/Veyra/logs/codex-video-denoise-20261123/gui-playback-2160-engine.log>) · [叠加链](<E:/项目/Veyra/logs/codex-video-denoise-20261123/gui-combo-engine.log>) · [导出](<E:/项目/Veyra/logs/codex-video-denoise-20261123/export-worker.log>)
+- `build-recording-handoff.py --task codex-video-denoise-20261123 --label 2.2.1 --jobs 2` 构建播放器和回归目标。Qt Quick 257 项通过，九种译文缺失为 0，108 个着色器 SHA256 一致，最终独立测试目录以默认关闭状态解码并播放原录屏。初次 GUI 测试注入脚本的属性名和 Qt Item 冲突，改名后通过。画面与性能验证使用文件回放和 GPU 夹具，采集卡和 Intel 实机不在这组测量内。 [构建](<E:/项目/Veyra/logs/codex-video-denoise-20261123/build-20261123-084443/compile.log>) · [最终目录烟测](<E:/项目/Veyra/logs/codex-video-denoise-20261123/final-stage-engine.log>) · [启动测试版](<E:/项目/Veyra/tests/codex-video-denoise-20261123/启动2.2.1视频降噪测试版.cmd>)
+
+## 2026-11-23 极简播放条和节点滑条
+
+- 播放条原先把右侧锁为 308 px。860 px 极简条的眼睛点击区延伸到 x=872，自定义预设长名会进一步挤出按钮。三栏按实际控件宽度布局，缩短窄条间距和音量轨道，预设名字超长时省略并可悬停读全名。
+- 节点调色的状态绑定只监听结构变化。实测拖动曝光提交到 +2.10 EV，松手显示 0。改为监听调色参数通知并按卡片索引重读。修后实测两个调色节点分别保持 +1.80 和 −1.70 EV，抗锯齿阈值、美颜保护强度、NR 模型强度、输出音量也通过拖动、切换列表与节点模式及进程重启。 [修前录证](<E:/项目/Veyra/logs/codex-player-node-ui-fix-20261123/native-before-engine.log>) · [多节点拖动](<E:/项目/Veyra/logs/codex-player-node-ui-fix-20261123/native-editors-engine.log>) · [读取保存值](<E:/项目/Veyra/logs/codex-player-node-ui-fix-20261123/native-editors-restore-engine.log>)
+- 四组布局回归由失败变为通过。用原录屏在正式播放器 UI 测 860 px 极简及 760 px 全屏，眼睛点击区距右边缘均为 16 px，隐藏及恢复有效。Qt Quick 全量 256 通过，单独启用图像目录补跑跳过的栅格用例通过。i18n 缺失和占位符错误均为 0。 [Qt Quick](<E:/项目/Veyra/logs/codex-player-node-ui-fix-20261123/quick-all.log>) · [本地实播](<E:/项目/Veyra/logs/codex-player-node-ui-fix-20261123/native-playback-engine.log>)
+- `build-recording-handoff.py --task codex-player-node-ui-fix-20261123 --label 2.2.1 --jobs 2 veyra_qml_ui veyra_qml_quick_tests` 复用同一构建树。测试目录保留此前的准星修复，107 个着色器均核对一致。用独立配置启动最终目录，原录屏走 D3D12 硬解并显示播放条。本轮画面验证用文件输入。 [构建日志](<E:/项目/Veyra/logs/codex-player-node-ui-fix-20261123/build-20261123-074755/compile.log>) · [启动测试版](<E:/项目/Veyra/tests/codex-player-node-ui-fix-20261123/启动2.2.1界面修复测试版.cmd>)
+
+## 2026-11-23 准星保护的方形背景
+
+- 用原录屏复现 2.2.1 候选版的准星方块。掩码不完整时，自动保护会把上一帧中心一整块贴到生成帧上。1440p 实录的覆盖约 308×288 像素，边缘另有羽化，导致方块内外跟随不同帧运动。
+- 回贴限制为圆点、细十字或用户选择的框形，按形状羽化。合成缓冲只覆盖原配置的检测范围，移除用于旧扩张的 GPU 绑定。整段原片 VFG 2× 中、高档各测 159 个生成帧，背景锁帧由各 75 个降为 0。模板筛查只在开头两对帧检出单个残影，没有检出三准星。4× 各生成 477 个有效帧。去掉圆点的诊断对照没有误锁。
+- 直接去掉所有回贴会使细十字和框选用例漏主体。最终的形状回贴保住了这些用例的主体，动态 HUD 与无准星方形负样本回归也通过。快速移动的合成细十字仍有少量分散的残留像素。 [逐帧对比和边界](<E:/项目/Veyra/reports/codex-vfg-crosshair-local-blend-20261123/FINAL.md>)
+- `build-recording-handoff.py --task codex-vfg-crosshair-local-blend-20261123 --label 2.2.1 --jobs 2` 构建播放器及四项 GPU/效果链验证目标。独立测试目录核验 107 个着色器，已预设原录屏、VFG 中档 2× 和自动中心保护。 [构建日志](<E:/项目/Veyra/logs/codex-vfg-crosshair-local-blend-20261123/build-20261123-060402/compile.log>) · [测试入口](<E:/项目/Veyra/tests/codex-vfg-crosshair-local-blend-20261123/启动准星局部保护测试版.cmd>)
+
+## 2026-11-23 Veyra 2.2.1 发布候选
+
+- 以 `v2.2.0` 和 GitHub main `c6633121` 核验各分支祖先与产品差异。综合整合树收齐 17 项社区 PR、采集与音频、两档 60→30、字幕与超分、Magpie 优化、ANR 下载及游戏圆点准星修复。保留旧专用研究和未提交工作。
+- `build-recording-handoff.py --task codex-release-2.2.1-20261123 --reconfigure --label 2.2.1 --jobs 2` 复用已核验构建目录。重编播放器、启动器、更新 worker、RX 7000 worker 与回归目标。FFmpeg 使用 256 slice、D3D12VA 参考池补丁，Chiaki 使用 0001–0005，在线更新使用原发行公钥。 [构建日志](<E:/项目/Veyra/logs/codex-release-2.2.1-20261123/build-20261123-050601/compile.log>)
+- 测试候选目录为 `E:/项目/Veyra/test-packages/codex-release-2.2.1-20261123`。源版本和手测范围见 [更新说明](RELEASE_NOTES_2.2.1.md)、[构建记录](BUILD_2.2.1.md) 及 [本轮验收回执](<E:/项目/Veyra/reports/codex-release-2.2.1-20261123/FINAL.md>)。
+
+## 2026-11-23 游戏实录 VFG 准星重影
+
+- 用用户原始 2560×1440、约 30 FPS 的 160 帧录屏复现。旧版中档、高档 2× 各有 159 张有效生成帧，打开和关闭自动保护的读回逐像素一致。旧规则从中心跨 3 像素仍采到这枚圆点的边缘，160 张源帧未建立掩码。
+- 保留原有窄准星判定，补充宽圆点判定并限制在圆形范围内回贴，避免把附近的横竖暗线一并带回。首轮改法在 720p 细十字夹具漏一个像素，最终版通过，读回与旧版结果一致。1440p 和 2160p 放大十字夹具的既有两项失败也逐项对拍一致。
+- `build-recording-handoff.py --task codex-vfg-crosshair-footage-20261123 --jobs 2` 构建应用与四个测试目标。D3D12 原尺寸回放在启动学习后确认 158/160 张，去掉准星的诊断对照确认 0/160。按原片圆点模板筛查，中档和高档各 159 张 2× 生成帧，检出偏移准星的帧数分别由 81、120 变为 0、0。两档的 4× 路径各生成 477 张有效帧。
+- 两档都在 Qt 播放器打开原 MP4，稳定阶段每秒提交约 60 帧。实际导出各生成 159 张，解码核验四个对照输出都为 320 张。手动框选、负样本、HUD GPU 和效果链回归通过。独立测试版已预设中档 2× 和自动中心保护，校验 107 个着色器与关键组件。 [验收记录](<E:/项目/Veyra/reports/codex-vfg-crosshair-footage-20261123/FINAL.md>) · [测试入口](<E:/项目/Veyra/tests/codex-vfg-crosshair-footage-20261123/启动准星修复测试版.cmd>)
+
+## 2026-11-23 ANR 下载与界面刷新
+
+- 补帧选择器和组件页接入用户触发的官方 FG V.B15 Addon 下载。复用模型下载校验和原子安装流程，保留 19 个提供方文件。当前补帧选择在安装完成后自动切到 ANR，期间手动修改的补帧选择优先。使用共享应用数据目录，支持重启和导出子进程查找。
+- `build-recording-handoff.py --task codex-anr-download-ui60-20261123 --jobs 2` 构建产品、Qt Quick、ANR 设置及实时翻译目标。实际 Qt 安装首轮找到能力缓存未更新，刷新后从空目录重测。取消、写入失败、真实下载、播放中自动启用、重启继续生成通过。RTX 5070 上 121 个有效 ANR 生成帧，0 个无效。FSR 3.1 与 RIFE 可用，107 个着色器校验一致。
+- 性能数值和引导高亮间隔 33 → 16 ms。软件绘制窗在 2.208 秒内的数值更新 66 → 138 次。实时翻译 61、ANR 设置 47 项通过。Qt Quick 250/2/1，两项既有美颜断言。九语词库 3319 条无缺译。 [验收记录](<E:/项目/Veyra/reports/codex-anr-download-ui60-20261123/FINAL.md>) · [测试入口](<E:/项目/Veyra/tests/codex-anr-download-ui60-20261123/启动 ANR 下载测试版.cmd>)
+
+## 2026-11-23 T900 夜景黑位与测试组件补齐
+
+- 截图时 T900 提供 1440p60 NV12，自动限幅、BT.709、SDR，VFG 中档 2×。用户复核 OBS 也有同样现象。与 2.2.0 核对两个颜色送显着色器哈希一致。PR #246 启用采集色度插值，已知限幅的灰阶与旧采样结果一致。原帧与 VFG 生成帧的 Y=16、17、18、24 对应 RGB 0、1、2、9。全范围保持原值。实体采集的同帧原始 YUV 未留存。
+- 向字幕测试目录补回 2.2.0 清单所列 AMD FidelityFX 补帧 DLL，并补入两档 RIFE、DirectML 与 ONNX Runtime。Qt 可用性检查确认 FSR 3.1、RIFE、VFG 与 Qwen/Parakeet/Whisper。FSR 3.1.6 2×、RIFE 2×/3× 动态夹具各生成 38、38、76 帧，D3D12 错误为零。
+- `build-recording-handoff.py --task codex-black-level-runtime-20261123 --jobs 2` 构建 `veyra_yuy2_color_tests` 与 `veyra_fsr_switch_tests`。修正诊断夹具的无效字段和 3× 两张生成帧的同名截图后复测通过。测试与运行库校验见 [验收记录](<E:/项目/Veyra/reports/codex-black-level-runtime-20261123/FINAL.md>)。
+
+## 2026-11-23 实时字幕快语速与样式
+
+- Veyra 音频的无标点定稿直接进入翻译。短暂的 PCM 断点保留完整语音段和已排队的译文。有积压时缩短换行间隔。识别队列最多等四段，每段等待上限 1.6 秒。缩短英文分段后混音口令覆盖改善，初版同样缩短中文导致字错率升至 33.09%，最终版保留多语上下文。
+- 「实时翻译 → 字幕样式」独立保存字号、文字颜色、阴影及译文行数。实际 Qt 取色、调节预览、重启读回及恢复默认通过。原生字幕合成验证颜色、大小和阴影改变确实写进画面。
+- 从 `f1c4d3a8` A/B 播放同一快语速混音，Parakeet 英文中位延迟 2.510 → 1.808 秒，Whisper 英文 2.487 → 1.997 秒且完整匹配由 19/22 到 22/22，Whisper 中文延迟 2.538 → 2.088 秒且字错率维持 20.14%。注入 PCM 断点及解码延迟后保留了三句，纯伴奏没有出字幕。真实游戏对话与实卡留待复核。 [数据与界面记录](<E:/项目/Veyra/reports/codex-live-asr-style-20261123/FINAL.md>)
+- `scripts/acceptance/build-recording-handoff.py --task codex-live-asr-style-20261123 --jobs 2` 复用 `build/codex-magpie-perf-20261122`，构建应用、实时翻译、字幕渲染、实时节奏、Qt Quick 五个目标。修正新增 VAD 参数与局部变量重名后构建通过。核对 107 个着色器、FFmpeg 和九种语言。实时翻译 61、字幕合成 25、时序 522 项通过。Qt Quick 250/2/1，两项美颜末层删除失败在修改前复现。 [最终构建记录](<E:/项目/Veyra/logs/codex-live-asr-style-20261123/build-20261123-003448/compile.log>) · [本地测试版](<E:/项目/Veyra/tests/codex-live-asr-style-20261123/启动实时字幕测试版.cmd>)
+- 同日黑场排查定位到用户视频约 00:03.467。聊天截图本身有暗色线纹，独立软件解码的同一帧中亮度为黑位 16，约 19% 的色度样本偏离中性值 128。原片的色度偏差解释了截图的红蓝暗纹。 [原片对照数据](<E:/项目/Veyra/reports/codex-video-near-black-20261123/FINAL.md>)
+
+## 2026-11-22 屏幕捕获改为视频观看
+
+- 首页、专业、节点、极简和全屏的「屏幕捕获」先显示维护说明和上游 Magpie 链接。「继续普通采集」进入窗口或显示器选择。从「继续上次」进入也先显示说明，保留上次选中的目标。
+- 删除屏幕捕获游戏模式、鼠标穿透、输入接管和专用快捷键。旧设置中的游戏模式值会被忽略，保留普通游标、裁剪、帧率和画面设置。显示器采集中仍会排除 Veyra 自身窗口，包括开始后才显示的窗口。
+- `scripts/acceptance/build-recording-handoff.py --task codex-screen-capture-notice-20261122 --jobs 2` 构建应用、Qt Quick 和独立屏幕采集测试。107 个着色器校验一致。九种翻译无缺失和占位符错误。 [构建日志](<E:/项目/Veyra/logs/codex-screen-capture-notice-20261122/build-20261122-235629/compile.log>)
+- 私有配置中的实际程序通过五种入口、上次片源、旧鼠标穿透配置、窗口和显示器 WGC 出画面、裁剪预览及取消、全屏 Home 调节和采集卡对话框检查。复查中英文和 360 px 德文，缩短了窄窗口里会截断的标题。首次点击测试遇到启动动画覆盖，关闭测试配置的启动动画后按原生窗口坐标复测通过。 [实测记录](<E:/项目/Veyra/reports/codex-screen-capture-notice-20261122/FINAL.md>)
+- Qt Quick 250 通过、2 失败、1 跳过，两项失败是此前已复现的美颜末层删除断言。HDR 显示器上独立屏幕采集测试的六个色条阈值断言在 2.1.9 也失败，两版读回 RGB 完全一致。WGC/DXGI 出帧、窗口排除和还原按日志核对。当前环境只有一个虚拟桌面。 [Qt Quick](<E:/项目/Veyra/logs/codex-screen-capture-notice-20261122/quick-report-screen-notice.txt>) · [2.1.9 对照](<E:/项目/Veyra/logs/codex-screen-capture-notice-20261122/screen-native-2.1.9.log>)
+
+## 2026-11-22 专业模式片源加载进度
+
+- 在专业模式顶部片源状态旁显示加载条，从打开片源切到增强准备。冷启动状态取自引擎快照，第一帧增强送显后清除。停采和失败回退时收起。减少动态效果开启时显示静态标记。加载条只改变横向标题分配，顶部高度保持。
+- `scripts/acceptance/build-recording-handoff.py --task codex-pro-loading-progress-20261122 --jobs 2` 构建 UI 和 Qt Quick Test。最终日志 [compile.log](<E:/项目/Veyra/logs/codex-pro-loading-progress-20261122/build-20261122-230328/compile.log>)。定位并修复了 QML `Column` 的只读 `implicitWidth` 赋值，改用可设置尺寸的 `Item`。同步核对 107 个着色器和新版专业模式 QML。
+- 使用私有配置和持续运动的 WGC 源实测。中文 720×600 以及英文 1280×800 的片源行显示、动画、隐藏及行内几何通过。德文减少动态效果和停采、注入 NR 故障后的原画回退通过。九种语言零缺失、零占位符错误。 [实测记录](<E:/项目/Veyra/reports/codex-pro-loading-progress-20261122/FINAL.md>)
+- Qt Quick 全量 250 通过、2 失败、1 跳过。两项美颜末层删除断言在修改前的 QML 同样失败，均复现实际剩 1 层、预期 0 层。跳过项是软件渲染专用的菜单弹簧测试。 [本轮 Qt Quick 记录](<E:/项目/Veyra/logs/codex-pro-loading-progress-20261122/quick-report-patched.txt>) · [修改前对照](<E:/项目/Veyra/logs/codex-pro-loading-progress-20261122/quick-report-baseline-beauty.txt>)
+
+## 2026-11-22 采集冷启动先播原画
+
+- 采集卡和屏幕采集先初始化原画预览。后台在同一设备与生产队列上用独立命令槽准备增强图、首帧和呈现管线，当前采集源继续送帧。有 XeSS 或 SDR 转 HDR 交换链变更时，保留原画到新交换链第一次正常送显。加载中设置或输入变化会淘汰旧候选。
+- 使用 `scripts/acceptance/build-recording-handoff.py --task codex-capture-cold-start-20261122 --jobs 2` 构建四个目标。路径 `E:/项目/Veyra/logs/codex-capture-cold-start-20261122/build-20261122-222347/compile.log`。测试版 107 个着色器通过比对。
+- 原始原画实现存在切换时释放资源和第一次求值的卡顿。把这两步移出切换后，XeSS 仍需单独处理交换链。一次尝试因 Win32 跨线程窗口等待超时，最终版通过原画窗口消息派发和避免借用窗口的同步绘制复验。
+- RTX 5070，T900 4K60 MJPEG 原画首帧 0.940–0.965 秒，增强接管间隔 17.598–18.052 毫秒。动态 WGC 五组原画首帧 0.348–0.844 秒，接管 22.131–25.174 毫秒。XeSS 与 RTX 视频超分的切换横线采样均未见全黑。注入 NR 失败、加载中关闭效果和停采重开均通过。
+- 522 条实时送帧、6 组 FSR 动态画面、21 条文件热切换断言通过，九种语言缺译和占位符错误为零。完整数据与截图见 [实测报告](<E:/项目/Veyra/reports/codex-capture-cold-start-20261122/FINAL.md>)。本地测试入口为 [启动采集冷启动测试版](<E:/项目/Veyra/tests/codex-capture-cold-start-20261122/启动采集冷启动测试版.cmd>)。
+
+## 2026-11-22 实时语音翻译延迟与字幕漏句
+
+- 本地分支 codex/live-asr-latency-20261122，产品提交 2dcc2dbb，从后续测试版 0f72bcd1 的整合树接续。Parakeet 加入有预算的中间推理，稳定整句提前提交。Whisper 缩短分段和编码填充，自动语言按三段多数锁定。两种模型共享停顿判断及重叠去重。
+- 音频译文独立按序等待，合并同段相邻短句，保证最短阅读时间。Qwen 请求去掉历史对白。启用 Vulkan 翻译时释放预留的 CPU 线程，界面和日志显示实际数量。
+- 使用 scripts/acceptance/build-recording-handoff.py 构建 veyra_qml_ui、veyra_live_translation_tests、veyra_live_timing_tests、veyra_subtitle_overlay_tests 和 veyra_qml_quick_tests。两个并发任务，沿用集成树 CMake 缓存和依赖。最终构建回执 logs/codex-live-asr-latency-20261122/build-20261122-080629。初次构建的字符串转义和 QStringView 调用已修正。Qt Quick 测试通过相对 argv 路径加载中文工作目录中的夹具。
+- 同一段 +8 dB 混音的 48 kHz 播放，字幕延迟 P50 Parakeet 3.34 → 0.99 秒、Whisper 6.34 → 1.35 秒。实时词错率 6.00% → 4.67% 和 19.33% → 14.00%，因界面被挤掉均为 0。Parakeet 预览推理增加 CPU 占用，16 kHz 文件模式原始词错率由 4.67% 升至 7.33%。Qwen 仍有数字误译。
+- 实时翻译集成 61、字幕渲染 21、实时节奏 517、Qt Quick 253/0/0。100 秒 Whisper 注入迟滞、纯伴奏、中英静音后重检、Vulkan 实际 4 线程及私有配置启动通过。i18n 3294 条、9 种语言无缺失，按 SHA-256 核对 105 个着色器。
+- 可运行目录 tests/codex-live-asr-latency-20261122/app，入口 tests/codex-live-asr-latency-20261122/启动实时翻译测试版.cmd。测试配置、模型与素材均位于本轮独立目录，日志和回执见 logs/codex-live-asr-latency-20261122 与 reports/codex-live-asr-latency-20261122。真实游戏、实体采集和其他 GPU 待验证。
+
+## 2026-11-22 2.2.0 后续整合测试版
+
+以正式标签 `v2.2.0` 的 `671f9e96` 为对照。在 `codex/post-2.2.0-test-20261122` 保留前一轮 17 个 PR，另外合入采集稳帧、清空播放历史、采集本机监听、NIS 与 AMD VideoSR、动态 HUD、实时语音识别六个独立分支。稳帧和两种半速取样各司其职。动态 HUD 先合成，经过验证的准心笔画随后覆盖。原来 AMD VideoSR 1.1 的实验预设映射到 1.0。实时翻译统一选择 Veyra 音频、Windows 实时字幕或画面 OCR，迁移既有已存来源，保留 CPU 运行库兼容。识别模型独立下载。
+
+`scripts/acceptance/build-recording-handoff.py --task codex-post-220-test-20261122 --jobs 2` 复用同一工作树的已配置构建目录。首次构建修复直接引入的裸回车断行后重跑。源提交 `0f72bcd1` 的 19 个目标构建通过，用时 195.2 秒。测试目录同步并核对 105 个着色器。实际 Qt 程序启动成功并在桌面以独立配置保留。原始运行日志、FFmpeg 身份及编译回执在本任务 logs。
+
+Qt Quick 252 项通过，跳过的菜单文字栅格用例补测通过。播放列表 34 项通过，脱离桌面时主题警告，Windows 原生平台重跑无警告。实时翻译 52 项，时序 517 项，视频 AI 设置 299 项，独立 NIS 和 AMD VideoSR 共 56 项通过。动态 HUD 和采集 PCM 通过。两档半速分别折算保留约 30 与 20 FPS。词库 3292 条，九种语言缺译与占位符错误均为 0。
+
+[全量更新与手测清单](<E:/项目/Veyra/reports/codex-post-220-test-20261122/2.2.0-之后更新与测试.md>) · [复开测试版](<E:/项目/Veyra/tests/codex-post-220-test-20261122/启动 2.2.0 后续测试版.cmd>)
+
+## 2026-11-20 实时翻译复审修复
+
+续做 `codex/live-asr-20261120`。Qt 6.8.3 的 Windows 管道确有 1 MiB 内核缓冲。应用按子进程确认控制未消费 PCM，硬上限为 8192 字节。Silero 读入和语音解码并行，解码时最多保留一个等待段，优先保留较新的完整语音段。丢失旧 PCM 只重置 VAD，真正的播放中断才推进 epoch。字幕从同一行取原文和译文，已离开显示窗口的请求随即移除。中文脚本转换走 Windows NLS，缩写断句覆盖 `I.`、`U.S.` 和人名首字母。模型下载期间下拉框和设置入口都保持当前模型。
+
+Parakeet 和 Whisper 异常下载会回退到固定提交的 Hugging Face 文件，或同一提交的 hf-mirror。GH-Proxy 提供相同运行库，VAD 有固定 Silero V5 备用。状态显示正在使用的下载域名。启动时利用已有 Windows CNG SHA-256，安装状态在设置和下载事件更新。用同一个测试目录各跑两轮，Parakeet 加载中位数约 5.0 → 2.2 秒，Whisper 约 7.1 → 2.8 秒。同尺寸 DLL 篡改夹具仍被拒绝。
+
+原生程序、实时翻译、字幕光栅和 Qt Quick 目标用 `build-recording-handoff.py --task codex-live-asr-review-20261120 --jobs 2` 构建，复用同源码树的 `build/codex-live-asr-20261120`。Qt Quick 238/0/0。Whisper 每段加 2300 ms 解码延迟，跑实时 PCM 测试 270 秒，得到 61 条识别结果，最长间隔 4850 ms，结果超龄为 0。实机文件播放 6/6 句译文，暂停和跳转恢复通过，样本从语音分段结束到叠加 750–926 ms。强制主源返回 503 后，实装并核对了 Parakeet 两套备用路径和 Whisper hf-mirror，备用 VAD 用英文和中文合成 PCM 验证。复跑采集送帧测试 362/0。T900 取舍引用此前实卡 A/B，到达至提交 P95 0.9 → 5.6 ms、提交 1% low 47 → 59。游戏音频、现场采集和主机串流待实测。
+
+本地测试入口 `E:/项目/Veyra/tests/codex-live-asr-review-20261120/启动实时翻译复审版.cmd`。构建、下载、压力和实播回执在同任务 `logs` 与 `reports/FINAL.json`。下载测试副本中相同 SHA-256 的大模型文件以硬链接复用。
+
+## 2026-11-20 实时语音识别与逐句翻译
+
+从 main `eb5fd6d0` 建独立分支 `codex/live-asr-20261120`。按 Claude 交接先完成 Veyra 音频首期。音量和静音前的播放 PCM 由已有音频监听接口取样，经有界缓冲和 16 kHz 降混后进入低优先级 CPU 子进程。Parakeet 英语和 Whisper Turbo 多语言、Silero VAD 及 sherpa-onnx 2.0.2 运行库按需下载。已安装文件在用户数据目录按版本保存。打开实时翻译前音频路径沿用现有监听开关。
+
+Windows 实时字幕作为可选来源，两种来源共用按句定稿、按 ID 请求、缓存和过期处理。译文最多三行，默认两行，原文最多一行。GDI+ 按实际字宽省略溢出内容。默认日志记录耗时和丢弃数量，识别文字仅供显式测试。安装包和源码的语音模型与运行库依赖保持为下载清单。
+
+本轮用 `scripts/acceptance/build-recording-handoff.py --task codex-live-asr-20261120 --label 2.2.0-live-asr-test --jobs 2` 完成原生程序及针对性测试构建。首次配置选错 Chiaki stage，切至 2.2.0 实际使用的 20261120 stage。修正 ASR 音频头文件的 COM 与 KS 引用顺序。独立下载测试先补齐 Qt TLS 插件路径，Parakeet 和 Whisper 均完成真实下载并通过大小与 SHA-256 校验，取消后保留已验证文件，篡改同尺寸运行 DLL 的夹具在加载前被拒绝。Qt Quick 补齐官方 QML 导入路径与私有光栅产物目录后通过。旧方式的长行与滚动用可控字幕窗口读取器夹具覆盖。
+
+真实程序以静音播放带背景声的英文测试片。起初小模型在上下文与目标同放用户消息时会原样返回英文。把上下文放入系统消息、使用中文目标对应提示后，六句均得到中文译文，分段结束到译文进入叠加的记录为 689–941 ms。暂停、跳转、恢复与缓存命中通过。Parakeet 四线程离线英文解码约 0.041 倍实时耗时，Whisper Turbo 三句中文混音约 0.34 倍，两者在 8 秒无对白伴奏夹具上均无输出。样本来自桌面语音合成。真实游戏、电台、采集卡与串流画面及满载 NR／补帧现场待复测。
+
+试用入口为 `E:/项目/Veyra/tests/codex-live-asr-20261120/启动实时翻译测试.cmd`。同任务 `build` 保留可重建程序，`tests` 保留独立配置与素材，`logs` 保留各次失败与通过，`reports/FINAL.json` 保存最终校验数据。
+
+## 2026-11-19 动态 HUD 保护画面对照
+
+在本地基线 `9552db39` 的 `codex/dynamic-hud-20261119` 加入独立、默认关闭的「动态 HUD 保护」。沿用原 HUD 静止状态，识别固定边框内发生变化的数字和状态条。在识别区域按生成帧时间选择较近的原始帧，正中间选前一张。现有自动锁定仍可单独开关，XeSS 显示端补帧不提供此选项。没有引入模型或更换运行库。
+
+在 RTX 5070 上，用 `veyra_vfg_export_probe.exe <输入> <输出> 4 1 [--dynamic-hud]` 走实际 VFG 4X 中档和 NVENC。输入是 720p30 游戏场景测试素材加可控数字和血条，开关两档各导出 180 张原帧、537 张生成帧及 3 张起始保持帧。首轮肉眼发现开启后血条仍有断口。收窄判定为固定内底色上的前景变化，补齐确认的短断口，并修复跨格边界漏检后，用同一输入重跑。2.083 秒处关闭时数字重影、血条被拉成拖尾，开启时该血条连续，数字可读。取预热后的 18 张过渡生成帧，在发生变化的 HUD 像素上对照较近的真实帧，RGB 绝对误差平均值从 47.19 降到 0.75（0–255），18 张均改善。原场景去掉测试 HUD 后 720 张逐帧解码哈希一致。再取已有 14.4 秒游戏录屏原样跑开关，另 1724 张逐帧解码哈希一致。
+
+`veyra_hud_lock_gpu_tests.exe` 开启 D3D12 调试层。SDR、scRGB 与 HDR10 PQ 的前后帧选择、外部运动像素、相似边框内的非 HUD 运动、消失和 reset 均通过。动态保护独立开启时，`veyra_hud_lock_gpu_tests.exe --perf` 测得一次识别加一次生成帧合成，中位数为 1080p 0.108 ms、4K 0.482 ms（各 100 样本，4K P95 0.491 ms）。静态和动态同时开启的 4K 中位数为 0.640 ms，P95 为 1.139 ms。这些是着色器链 GPU 时间。实际 VFG 2X 回放依次切换全关、只动态、同时开启、只静态、全关，生成帧和退出通过。EffectChain、Qt Quick 开关（`qmltestrunner -input tests/qml/quick/tst_dynamic_hud.qml -import qml`）、改动 QML 解析及 `scripts/i18n/extract.py --check` 均通过，3115 条词条的缺译和占位符错误均为 0。
+
+`scripts/acceptance/build-recording-handoff.py` 在 `E:/项目/Veyra/build/codex-dynamic-hud-20261119/targets` 用两个编译任务构建定向目标。Windows pkg-config 的中文路径问题通过现有依赖兼容入口解决。探针拒绝覆盖已有导出，复测以空目标路径运行。最终引擎和着色器构建记录分别见 `build-20261119-213359`、`build-20261119-213847`。原始试验日志、逐帧哈希、复测脚本及播放素材位于 `E:/项目/Veyra/{logs,tmp,tests}/codex-dynamic-hud-20261119`。同帧放大图、同步慢放、原始 A/B 输出及 `picture-metrics.json` 在任务 `tests/picture-ab` 目录。
+
+本轮验证仅涵盖可控固定边框 HUD、所取录屏的场景保护、本机 VFG 和三个色彩格式的 GPU 夹具。无边框小地图、其他真实游戏布局、实卡及其他 GPU 后端的实际画质未验。构建范围为专用测试目标。
+
+清理本轮被替代的中间导出约 104 MiB，保留首轮断口截图及复测证据。构建、测试、日志、临时目录分别约 523.5、56.3、0.7、122.9 MiB。
+
+## 2026-11-21 NVIDIA NIS 与 AMD VideoSR
+
+独立分支 codex/amf-nis-video-sr-20261121，基线 eb5fd6d0。专业模式和节点模式的超分菜单增加 NVIDIA NIS、AMD VideoSR 1.0 及 AMD VideoSR 1.1（实验）。保存编号为 24、25、26，进入现有超分执行图。NIS 使用原版 NVScaler 的滤波核与系数，锐化设为 0.25。超过 2 倍的放大先在 GPU 把输入调至 NVScaler 支持的范围。SDR 以 sRGB 码值运行后转回线性工作纹理，HDR 使用线性 scRGB。AMD 在选定的 Radeon 上调用系统 AMF HQ Scaler，经 D3D12 fence 交换 RGBA16F，驱动初始化或处理失败交给已有后端恢复机制。
+
+用 py -3.11 -X utf8 -B -I scripts/acceptance/build-recording-handoff.py --task codex-amf-nis-video-sr-20261121 --label 2.2.0-amf-nis-test --jobs 2 构建。依赖参数见同任务 tmp/build/configure.cmd。完整构建 284.7 秒，最后一次重建 37.8 秒。超分设置 292 项、效果链和 3172 条词库校验通过。GPU 验收用 veyra_color_grade_gpu_tests --spatial-sr amd|nvidia <绝对测试目录>。两个显卡核对了 SDR、P010 PQ 高光与宽色域、连续不同帧及双重超分。两卡均实跑 NIS FP16 和 FP32。D3D12 调试层零错误。首轮夹具未释放首帧租约，又把 HDR10 的 10 位打包输出当 FP16 读。修正夹具后重跑通过。复用 AMF 工厂后，现有 AMD FRC 在两卡的 48 帧测试也通过，45 个插值帧命中位置，零 D3D12 错误。
+
+私有配置实跑同一 640×360 图片至 2560×1440，三档输出像素各不相同。另用 1920×1080、59.94 FPS 文件播放，RTX 5070 的 NIS 至 4K 约 60 提交 FPS，Ryzen 7 9700X 核显上的 AMD VideoSR 1.0 至 1440p 约 60、1.1 约 45。切换档位后继续播放和截图。同尺寸时已验证界面提示提高目标尺寸。三个后端分别导出 12 帧的 1440p 成片，FFprobe 核对尺寸和帧数。AMD 实测为 Radeon 超分及系统 MFT 编码，本机在格式协商后选中了 NVIDIA HEVC MFT。播放读数限于本机和该片段。
+
+本地入口 E:/项目/Veyra/tests/codex-amf-nis-video-sr-20261121/启动超分测试.cmd。构建、脚本及原始日志位于 E:/项目/Veyra/{build,tmp,logs}/codex-amf-nis-video-sr-20261121。画面对照与像素数据位于同名 reports 目录。95 个测试版着色器与构建匹配，新 NIS 着色器合计 47464 字节。物理采集卡、Intel 和其他 Radeon 型号的实机验收待补。
+
+
+### 2026-11-21 AMD VideoSR 画质复审
+
+在 \`codex/amf-nis-video-sr-20261121\` 保留 AMD VideoSR 1.0。SDR 输入转成 FP16 sRGB 码值，缩放后转回线性工作空间。HDR 保持线性 FP16。菜单暂藏 1.1，旧选择在预览、导出和界面解析为 1.0。修复 AMF 成功后清空失败归属的问题。
+
+使用 Radeon 核显、驱动 32.0.21042.62、AMF 1.4.37.0，把同一张原生 1440p 图下采样后做 2× 和 4×。DX12 的三种 FP16 值域试验中，1.1 的最好 PSNR 约 31.23/27.78 dB，BGRA8 和 RGBA8 同样有伪影。DX11 的 FFmpeg 1.1 对照为 41.72/35.73 dB。用 FFmpeg 强制派生 DX12 时，滤镜仍初始化 DX11，不能用作独立 DX12 结果。1.0 的显式 sRGB 相比原线性为 41.31/35.67 对 40.98/35.48 dB。4× 加线性预放大后 1.0 的 PSNR 更低，采用直缩放。
+
+实程序 1.0 截图的 PSNR 为 41.25/35.65 dB，边缘差 RMSE 2.63/3.71。NIS 为 39.93/35.11 dB，边缘差 RMSE 2.44/3.50。指标反映该帧的还原与锐化取舍。GPU 回归另外对已知图形断言 PSNR 和边缘指标，2×、4× 达 46.24/44.03 dB，P010、双超分及旧选择映射通过。RTX 5070 的 NIS、设置 292 项、效果链和实程序 2×/4× 截图均通过。首次报告脚本失败于 NumPy 数字序列化，FFmpeg 首轮漏下载 GPU 帧，修正后重跑。图和完整表见 \`E:/项目/Veyra/reports/codex-batch-review-20261121\`。构建目标 \`veyra_qml_ui veyra_color_grade_gpu_tests veyra_video_ai_settings_tests veyra_effect_chain_tests\`，日志在 \`E:/项目/Veyra/logs/codex-amf-nis-video-sr-20261121/build-20261121-232922\`。AMD 独显、多种真实动态素材与长时性能待测。
+
+## 2026-11-20 T900 原速采集稳帧与 HDR 角标
+
+从已发行 2.2.0 对应的 main eb5fd6d0 开隔离树。原速无补帧采集同时满足稳定设备时间戳和明显到帧抖动后，按跟踪后的源时钟调度真实帧。沿用现有两批呈现队列和原始媒体时间戳，最大额外持有为半帧或 8 ms 中较小者。断点和掉帧重新建锚。无补帧的手动 60→30 保留原帧网格。补帧模式仍过滤短暂重复画面，避免把相同画面作为插值对。采集角标使用图实际采用的输入色彩，首帧或输入格式变动时显示。
+
+MCS 4K-T900 实卡 A/B 在用户断开正式版采集后进行。同一个测试引擎分别使用旧到帧即送和新调度，各测 19 秒。输入 2560×1440 NV12 59.94～60 FPS、DirectShow 格式 24、原 Line In，NR、SR、补帧、去重及 60→30 均关闭。两组每秒提交中位数 60 FPS、捕获丢帧计数为 0。对末尾十秒逐帧配对，提交间隔 P99 为 21.238→16.911 ms，1% Low 为 47.084→59.134 FPS。回调至提交 P95 为 0.885→5.587 ms。最长提交间隔为 24.24→17.88 ms。以 run-pacing.py --physical --idle-veyra --label t900 --seconds 19 和 analyze-physical-pacing.py 生成 t900-frame-intervals-ab.csv。实卡测试位于软件提交层。驱动的最小缓冲模式实际请求 1 个，仍返回 10 个。测试结束后释放设备。
+
+Windows Release 构建由 scripts/acceptance/build-recording-handoff.py --task codex-capture-cadence-220-20261120 --label 2.2.0-capture-test 完成，2 个并行编译任务，初次 364.6 秒，8 个目标。着色器 91 个逐 SHA 核对。362 项时序断言通过，覆盖稳定 30/60/120、抖动、断点以及 60→30 开关补帧。断言夹具先误用了低于目标抖动的输入，后改用根据实卡节奏构造的相邻长短间隔。用两个历史实卡回放各 1455 帧，经新调度代码重算提交时刻后稳态低帧 47.02→59.68 / 47.08→59.53 FPS，额外等待中位数 4.70 / 4.66 ms。另用实际引擎复跑高抖动合成输入，送帧均为 60 FPS，低帧中位数 34.28→39.49 FPS。
+
+采集回放与正式 Qt 入口分别验证 HDR10、HLG、SDR 标签。HLG 测试片初版色彩标签未写入，明确写入 HEVC VUI 并用 ffprobe 核对后复测。采集色彩合同、D3D12 缩放、YUY2 图到呈现、VFG 时序 GPU 检查通过。Claude 报告的人物发斑只有手机拍屏，未在同源缩放对照复现。120 Hz 窗口合成的上屏节奏和报告的原 Elgato 硬件尚未复测。
+
+工作目录和输出位于 E:/项目/Veyra/{worktrees,build,tests,logs,reports,tmp}/codex-capture-cadence-220-20261120。测试入口为 tests/codex-capture-cadence-220-20261120/启动采集稳帧测试.cmd，使用独立配置、日志和 Qt 缓存。程序直接复用 2.2.0 的运行库并同步本次着色器。
+
+## 2026-11-21 Elgato 4K60 Pro MK.2 本机监听入口
+
+现场两份日志中，veyra-qml.old(4).log 记录了本机监听开/关，最后一次操作为关闭。旧日志中另有一段独立音频设备绑定失败。veyra-qml(35).log 的 6 次启动均读取 enabled=false，8 次 PCM ConnectDirect 和 8 次 Run 均成功。最后一次输入为 48 kHz / 16-bit / 双声道，音频处理连续推进到 17:57:20 UTC，期间检查过 1 MiB 输入。日志证明有样本流入，未记录游戏实际波形振幅。代码在监听关闭时将本机输出增益置零，默认值为开启，沿用用户保存的值。
+
+发现专业模式的声音按钮在采集时隐藏，极简的音轨列表为空时也没有音频设置操作。两处共用 PlayerAudioMenu，采集时显示音频入口及监听开关，关闭时图标高亮。节点模式的输出卡增加同一偏好的开关。用户可在当前 2.2.0 的「专业模式 → 声音 → 本机音频监听」立即切换。录制取声在本机监听增益之前，切换监听独立于录制与即时回放，也无需断开采集。
+
+基于 main eb5fd6d0 的独立分支 codex/elgato-monitor-control-20261121。只更换 QML 和翻译目录来源路径，复用经过验证的 2.2.0 程序及运行组件。命令 py -3.11 -X utf8 -B -I stage.py / product-test.py / quick-regression.py 从同名 tmp 路径运行，日志在 E:/项目/Veyra/logs/codex-elgato-monitor-control-20261121。Qt Quick 242 通过、0 失败、1 可选栅格截图跳过；独立音频菜单 3 个用例及初始化、退出通过。实际应用以模拟的无音轨采集视图验证专业和极简两处入口，调用真实桥接配置，日志显示 false→true→false→true，重启读回 true，并验证普通文件音轨及 WASAPI 渲染开始。首轮夹具找错极简独立窗口，第二轮受累加日志误判，已改用正确窗口和每次单独日志。全量 Quick Test 曾漏放 qml-tests，补齐后通过。3172 条词库校验通过，91 个着色器与发行构建逐项匹配。
+
+本地入口 E:/项目/Veyra/tests/codex-elgato-monitor-control-20261121/启动采集监听测试.cmd。现场 Elgato 听感需实卡复核。
+
+## 2026-11-21 播放列表清空历史
+
+从 `main eb5fd6d0` 建立 `codex/playlist-clear-history-20261121`。播放列表右下角新增「清空历史」。确认后清空首页共用的最近播放记录并保存到 `ui-session.v1`。历史为空时按钮置灰。保存失败时恢复显示并提示错误。确认框接管 Escape、Delete 和 Enter，避免确认期间误关窗口、移除项目或触发播放。
+
+使用 `scripts/acceptance/build-recording-handoff.py --task codex-playlist-clear-history-20261121 --label 2.2.0-playlist-history-test --jobs 2`。依赖沿用已验证的 FFmpeg、Chiaki、libdovi 与 SDK 配置。引擎构建 255.3 秒，播放器及三个测试目标追加构建 115.1 秒。播放列表窗口 34 项、Qt Quick 238 项、语言和九语词库完整性检查通过。窗口测试覆盖 420×320 最小尺寸、取消、写入失败、清空后重读以及队列和文件保留。
+
+实测应用以法语私有配置载入两条历史与一项队列，通过播放列表确认后历史为 0，重启后按钮保持置灰，队列文件逐字节相同。测试版逐哈希核对 91 个着色器，并从独立启动入口成功打开、正常退出。产物与证据见 `E:/项目/Veyra/{build,logs,tests,tmp}/codex-playlist-clear-history-20261121`。手测入口为测试目录的 `启动播放历史测试.cmd`。测试使用私有配置与媒体夹具。
+
+## 2026-11-22 GitHub 社区 PR 与问题交接
+
+在 `codex/github-prs-20261122` 以 `nrvideo/main` 的 `c6633121` 为基线，逐个核验交接锁定的 17 个 PR head，再用 `git merge --no-ff` 合入。整合采集启动与看门狗、固定刷新撕裂诊断、HUD 保护和两档 60→30。保留旧版可读的预设和会话，RIFE、HUD 和原版半速的组合使用独立 v25/v20 文件。HDMI 码流直通默认关闭，两侧背景默认黑色，PSN 指南优先列 chiaki-ng。
+
+USB 采集同图音频启动失败可退回纯视频，连续两次重开无帧时释放设备后最后重试。补齐 DirectShow 状态、Windows PnP 接口时间和原始 HRESULT。MJPEG 手动范围贯穿渲染。AMD 光流从源尺寸计算，FSR 校验尺寸并记录资源诊断，RX 7000 NR 后台初始化。Ada VFG 中档故障可降档并缓存，Xbox 软解随真实源尺寸。补齐 Ctrl+V 聚焦、隔行场频、HTTP MKV/WebM 内封字幕和关闭补帧时的预设匹配。RIFE 缺组件时菜单显示 `runtime/rife` 并拒绝启用。
+
+`scripts/acceptance/build-recording-handoff.py --task codex-github-prs-20261122 --jobs 2` 使用同任务工作树、依赖和构建目录。集成构建 31 个目标通过，后续增量构建覆盖 Qt、采集、字幕、HDR、VFG 及 RIFE 界面检查。编译记录中可见修复的 FFmpeg 导入路径和 NASM 包含路径。FFmpeg n9.0.1 重编并核对 256-slice 与参考帧池补丁，CI overlay 追加第三处补丁及哈希。对应源码随本机交付记录保存。CI 工作流只做本地核验。
+
+验收包括 245 项 Qt Quick、九语词库、102 项 Chiaki CTest、4 MiB UDP 和加密反馈回环、21 项核心回归、1,048,576 样本半速对拍零差异。AMD 核显通过 HDR10 + SMAA + FSR + 半尺寸光流 + FRC，呈现 12 个生成帧。4K AMD 光流 12 个有效样本的 P95 为原尺寸 19.49 ms、半尺寸 4.41 ms。RTX 5070 的 VFG 注入通过降档、重启和同进程切到 DLSS，冷切换曾进入约 12 秒的 PTX JIT。合成 MJPEG 的自动/有限范围黑位为 16/0。Xbox 软件解码夹具 1440p60 通过。无 RIFE 运行库的 Qt bridge 检查通过。短字幕夹具改用确定的门控和最终字幕断言，保留原渐进加载测试。 初次沿用 2.2.0 Qt 部署时缺少带鱼屏背景的 QtCore 与 QtQuick.Dialogs 模块，主界面未加载。按正式打包的 windeployqt 参数部署后，私有目录的最终应用正常启动、关闭。发布打包和 CI 均检查这两块 QML 模块。试运行生成的 Qt 缓存已移至本任务 E 盘临时目录。
+
+输出目录为 `E:/项目/Veyra/{build,logs,tests,tmp,reports}/codex-github-prs-20261122`。逐项状态、失败与复测记录见 [整合与验收](<E:/项目/Veyra/reports/codex-github-prs-20261122/INTEGRATION.md>)。本机使用私有配置与夹具。实体 USB 设备、PS5、Xbox、RTX 40 和 RX 7000 独显仍缺现场验证。#47 的 Bob 底部绿线缺报告者片源，裁切边界已核验。单长 GOP MPEG-TS 在 EOF 后重定位未通过。
+
+## 2026-11-21 DirectShow 采集时钟失败诊断
+
+按用户选定的采集失败报告「程序侧建议」第 4 条，在 `codex/capture-busy-status-20261120` 的 `4138b97b` 上补齐诊断。创建系统时钟、查询 `IMediaFilter` 或调用 `SetSyncSource` 失败后，`[capture-clock]` 记录具体调用和原始 HRESULT。现有采集失败提示显示 `DirectShow clock` 阶段和相同错误码。保留时钟选择、原有调用顺序和失败清理。
+
+`scripts/acceptance/build-recording-handoff.py --task codex-capture-clock-20261121 --build-dir E:/项目/Veyra/build/codex-capture-exit-20261121 --label 2.2.0-capture-exit-test --jobs 2` 构建播放器、采集启动测试和语言测试，10.3 秒通过。私有夹具编译实际时钟分支，模拟三处失败返回，核对日志、界面错误阶段与短路行为。正常设置时钟、成功但非零的 HRESULT、内嵌音频使用设备时钟三个对照也通过，共 6 项。采集启动回归 9 项、UI 语言测试及 3189 条词库的九语完整性检查通过。
+
+构建回执和测例结果位于 `E:/项目/Veyra/logs/codex-capture-clock-20261121`，夹具脚本位于 `tmp/codex-capture-clock-20261121/check-clock.py`。夹具未连接实体采集卡。现场哪一次调用失败仍待修订版日志确认。
+
+## 2026-11-21 采集占用审查修订
+
+在 `codex/capture-busy-status-20261120` 的 `ec187cfd` 上补齐交接审查。配置互斥量无法创建或等待时，已核实的活跃实例仍走原有唤起与退出确认。查无活跃实例时继续启动，日志记录 Windows 错误码。安装根目录的运行锁仍负责协调启动、更新和卸载。遇到 `0x800705AA` 或 `0x800700AA` 时，采集失败提示可显示另一个 Veyra 的 PID，并注明可能占用。输入帧率或时间线提示优先时，状态详情也列出实际补帧降档。在线更新仅替换版本目录，需下载完整安装包或便携包才能更新根启动器并获得新版恢复提示。见 [下一版发布说明](NEXT_RELEASE_NOTES.md)。
+
+`scripts/acceptance/build-recording-handoff.py --task codex-capture-review-20261121 --build-dir E:/项目/Veyra/build/codex-capture-exit-20261121 --label 2.2.0-capture-exit-test --jobs 2` 构建播放器、根启动器及六个相关测试目标，77.4 秒通过。用同名事件制造 `CreateMutexW` 错误 6，直接和根启动器两种入口都成功播放私有视频。真实测试夹具进程验证两种 HRESULT 的动态 PID 和其他错误码的原有行为。17 项既有 Windows 原生回归通过，覆盖启动切换、根锁与进程退出等待。Qt Quick 279 项和 UI 合同、配置迁移及九语词库检查通过。
+
+本轮输出在 `E:/项目/Veyra/{logs,tests,tmp,reports}/codex-capture-review-20261121`，构建回执为 `logs/codex-capture-review-20261121/build-20261121-040346/receipt.json`。使用私有配置和模拟占用验证。#182 的实际采集卡及旧版驱动组合仍待现场复测。
+
+## 2026-11-21 采集进程迟迟未退出时的启动恢复
+
+继续在 `codex/capture-busy-status-20261120` 的 `260f562a` 上处理 [#182](https://github.com/Likely7/Veyra-NRVideo/issues/182)。报告描述的是已经没有响应但进程仍持有采集设备的场景。Windows 的结束操作可能要等设备 I/O 完成。报告和本机测试都不足以确定具体驱动。
+
+启动前在配置目录记录 PID、进程创建时间和转储目录，窗口可用后更新状态。播放器和安装启动器都核对进程句柄。旧进程已打开过窗口且只剩零或一个线程时，窗口消失或连续三秒无响应会进入退出提示。并发恢复由互斥量串行化。用户确认结束后，仅在进程句柄已发出退出信号时重开。等待五秒仍未退出时，记录该次退出请求，后续启动仍会提示同一进程。匹配 PID 且时间属于本次进程的非空看门狗转储随提示列出。
+
+验证使用私有配置与无采集设备的 Windows 进程。等待测试实测 5015 ms，覆盖已退出、仍存活和请求被拒后的结果。原生回归覆盖真实的单线程测试进程、窗口消失、互斥量被放弃、PID 创建时间不符、安装启动器及普通冷启动。Windows 最初给测试进程保留了额外的加载线程，测试先等线程真实回到一个再触发。产品、启动器和相关测试用 `build-recording-handoff.py --task codex-capture-exit-20261121 --label 2.2.0-capture-exit-test --jobs 2` 构建。Qt Quick 279 项及九语词条检查通过。
+
+输出位于 `E:/项目/Veyra/{build,logs,tests,tmp,reports}/codex-capture-exit-20261121`。手工入口为测试目录的 `启动采集退出恢复测试.cmd`，证据见同任务 `reports/FINAL.json`。无窗口身份确认依赖旧进程先写出的配置记录。安装包需要更新根启动器才能提供同样的启动恢复提示。#182 的实际采集卡、显卡和驱动组合尚待现场验证。
+
+## 2026-11-20 采集占用诊断、重复启动与帧率状态提示
+
+基于主线 2.2.0 的 `eb5fd6d0`，在 `codex/capture-busy-status-20261120` 接手 Claude 的两项排查。带 PID 的日志代表主日志打开失败。现在仅在退到 PID 日志时通过 Restart Manager 记录文件持有进程及 Veyra 身份。核实同安装的旧 Veyra 持有主日志时，默认配置跳过启动自动恢复采集。手动操作仍可用。
+
+播放器在创建引擎前以规范化配置目录取得单实例锁。重复启动恢复既有窗口，媒体和浏览器协议请求也交给该窗口处理。安装及便携启动器保留安装锁，持锁时联系对应配置的窗口。确认为同一可执行文件且窗口重复超时后，用户可选择结束该进程并重开。采集设备预约覆盖格式协商到关闭，匹配同一路径的其他 Veyra 会话会收到独立提示。驱动和 DirectShow 格式错误按实际 HRESULT 提示并带上阶段，`0x800705AA` 归为驱动报告系统资源不足。
+
+保留现有帧率判定条件。专业模式状态灯为采集卡输入不足和补帧调度降档提供短建议和悬停说明。说明优先换行，详细指标可在悬停框中查看。补齐九语提示与错误文案，修正原有状态译文。Windows 版本根启动器随完整安装包或便携包更新，旧版内更新只更换版本目录中的文件。
+
+使用 `scripts/acceptance/build-recording-handoff.py --task codex-capture-busy-status-20261120 --label 2.2.0-capture-status-test --jobs 2` 构建播放器、启动器和七个相关测试目标。原生复测发现安装入口原先在更新锁处直接退出，补上锁内窗口转交后通过。共享模块去除了 FFmpeg 头文件依赖，解决 MSVC 把依赖头警告当错误的构建失败。Qt Quick 279 项通过，含两种宽度、九种语言与两条状态的 36 个悬停布局用例。采集启动回归 9 项、DirectShow 格式发现 24 项、采集能力 25 项通过。另通过 UI 合同、语言、配置迁移测试和 `scripts/i18n/extract.py --check`。
+
+产物在 `E:/项目/Veyra/{build,logs,tests,tmp,reports}/codex-capture-busy-status-20261120`，手工入口为同任务测试目录的 `启动采集与状态提示测试.cmd`。原生测试使用独立配置、测试文件和可控的窗口阻塞。真实占用的采集卡、USB 带宽不足和 4K 高负载的现场触发仍需在对应硬件复测。完整命令、样本与证据见 `reports/codex-capture-busy-status-20261120/FINAL.json`。
+
+## 2026-11-21 固定刷新送显时序提示
+
+从本地 `main` 的 `eb5fd6d0` 建立 `codex/tearing-diagnostics-20261121`。沿用每秒 DXGI 帧统计。在固定刷新计数正常、自动或垂直同步档下，连续观测至少 5 秒、中位数均低于 1 ms 且累计至少 30 个样本时，每次播放或采集会话最多提示一次。丢失计数、换屏、切档和显示状态变化会重新累计。可变刷新正在跟随或当前显示模式有可变刷新能力时跳过，避免把可变刷新下自然偏短的送显时间误报为撕裂。提示表述为可能的送显时序问题，记录本身无法确认驱动覆盖或屏幕撕裂。启动时后台读取全局及 Veyra 程序配置的 VSYNCMODE。沿用原有 DXGI 交换链标志。驱动读数使用 [NVIDIA 定义](https://github.com/NVIDIA/nvapi/blob/main/NvApiDriverSettings.h)，交换链行为见 [DXGI 可变刷新文档](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/variable-refresh-rate-displays)。
+
+复算现场 4K 120 Hz 固定刷新日志，自动档无遮挡送显 P50 为 0.24 ms，被菜单覆盖时为 10.25 ms。回放 488 个统计窗口，包含无样本的时间段。检测器只触发一次，累计 5.021 秒、51 个样本，最后一个窗口 P50 为 0.151 ms。`scripts/acceptance/build-recording-handoff.py --task codex-tearing-diagnostics-20261121 --label 2.2.0-display-diagnostics-test --jobs 2` 最后五目标 143.4 秒通过。检测器 14 项、Qt Quick 238 项、异步显示查询和九语词库检查全部通过。
+
+本机以独立配置播放移动画面，NVIDIA 全局读数为应用控制，Veyra 无独立驱动配置。320.002 Hz 显示器报告可请求 VRR。私有配置打开可变刷新后，Veyra 记录 `vrrSync=true` 并以 `Present(1,0)` 送显。驱动仍报告 `active=false`，两次播放均无撕裂提示。PresentMon 启动 ETW 会话时被 Windows 拒绝，需要管理员或 Performance Log Users 权限。本轮保留只读诊断，驱动强制关闭垂直同步的实机对照未执行。
+
+产物位于 `E:/项目/Veyra/{build,logs,tests,tmp,reports}/codex-tearing-diagnostics-20261121`。日志 `replay-and-policy.txt`、`monitor-evidence.json` 和 `monitor-vrr-request.json` 分别记录固定刷新回放、本机默认配置及私有 VRR 配置。构建回执为 `logs/codex-tearing-diagnostics-20261121/build-20261121-040516/receipt.json`。启动入口为 `tests/codex-tearing-diagnostics-20261121/启动送显诊断测试.cmd`。
+
 ## 2026-11-20 Veyra 2.2.0 正式发行
 
 用户授权向 Likely7/Veyra-NRVideo 发布 2.2.0、精简 README 并把完整更新和已有对比图放在 Release。安装器分支 7ecb5d1d 合入发行树，WORKLOG 的追加冲突保留两边记录。运行程序、QML、着色器及依赖构建使用主线 41d1aeb6，其中生产源码与 ecbe0543 一致。从已验证配置重用依赖参数，只加入正式 Ed25519 验签公钥及关闭回环测试。命令入口为 `scripts/acceptance/build-recording-handoff.py --task codex-release-2.2.0-20261120 --label 2.2.0 --jobs 2 --reconfigure`，8 个目标 374.0 秒通过，回执在同任务 `logs/build-20261120-055915`。
@@ -1658,3 +2190,198 @@ Windows 用 `scripts/acceptance/build-recording-handoff.py --task codex-communit
 在 E:/项目/Veyra/worktrees/magewell-low-latency-20261119 从综合测试版 2be802ee 隔离修复，产品提交 4e29ff4a。build-recording-handoff.py --task codex-magewell-low-latency-20261119 --jobs 2 启用原版 Magewell SDK 和既有 libdovi、Chiaki 固定输入，首次完整构建 336.7s，提交后增量构建 8.4s，最终回执 build-20261119-082706/receipt.json。部署脚本独立复制既有 QA stage，91 个着色器逐哈希核对。8 个预期结果均通过，包括无卡探针按预期返回 1，DLSS/VFG 四组 P010 回归 debugErrors=0，以及产品采集对话框启动。extract.py --check 缺失和占位符问题均为 0。
 
 初次启动自动生成的约 2.7 MB Qt 缓存已从 C 盘对应本次唯一摘要路径移至 E 盘任务 tmp。显式重定向后复测通过，手测入口默认采用同一隔离策略。实卡端到端帧率和延迟需现场验证，未改运行库、用户配置、驱动或发行包。可运行入口在 tests/codex-magewell-low-latency-20261119/启动美乐威低延迟测试版.cmd。
+
+### 2026-11-22 启动器诊断与采集驱动断连恢复
+
+在 `codex/capture-busy-status-20261120` 的 `f03fe1ba` 上继续。现场 2.2.0 日志和转储见 `E:/项目/Veyra/reports/claude-launch-hang-20261122`。现场的引擎线程分别阻塞在 DirectShow 图的 Stop 和设备枚举或打开调用。启动器故障当时没有具体的 Windows 错误记录，现场拦截原因仍缺乏证据。
+
+便携启动器检查版本路径与主程序，区分找不到文件、路径类型异常、创建进程、等待、读取退出码及已知加载器错误。原生提示显示中英文、实际路径及适用的系统错误。诊断覆盖写 UTF-8 的 `launcher-last-error.txt`，优先写入持有安装锁的安装目录，回退至 `%LOCALAPPDATA%/Veyra/`。自动回滚会保留导致回滚的诊断。目录属性检查若没有系统错误码则写 `n/a`。19 条本次新增消息的 9 种翻译已入词库。
+
+采集重连等待按 1、2、4、8、15 秒递增，5 次未收到有效新帧即失败。正常 Run 后仍保留计数，只有有效视频帧重置计数。DirectShow `EC_DEVICE_LOST` 按参数区分设备移除和重新出现，两种通知均要求重新建图。10 分钟内累计第 10 次移除时停止自动重连。断连提示覆盖现场的三个 HRESULT。Watchdog 在采集 Stop、枚举、建图、Run 和释放期间单独记录诊断，首次超过 8 秒时推送采集提示。同一会话、相同阶段和完整调用栈只写一份转储，每会话最多写 16 份采集转储。真实驱动的 COM 图、回调释放和 GPU 资源仍由引擎线程串行管理，单独增加等待超时无法取消已阻塞的驱动调用。界面独立的格式查询退出时限、按设备阻止后续查询属于后续范围。
+
+复用同一源码树的 `E:/项目/Veyra/build/codex-capture-busy-status-20261120`，使用 `py -3.11 -X utf8 -B -I scripts/acceptance/build-recording-handoff.py --task codex-launch-hang-20261122 --jobs 2 --build-dir <同一构建目录> --root <本分支工作树> <targets>` 及固定依赖选项。11 个目标成功，包括主程序、启动器、采集和实例测试、界面与词库测试、回放集成测试。`scripts/i18n/extract.py --check` 的 3208 条源文案缺失和占位符异常均为零。91 个着色器部署后逐文件核对一致。
+
+验收命令和产物在 `E:/项目/Veyra/{tmp,tests,logs,reports}/codex-launch-hang-20261122`。用 `launcher-smoke.py` 验证 13 项，包括原生弹窗与 UTF-8 记录的错误 2、5、216、模拟的 NTSTATUS、路径类型、备用日志、参数转发、两种回滚和工作进程。Windows 实际给测试用损坏文件返回 216，夹具接受处理范围内的 193 或 216。初轮脚本改用 cl 的完整路径和只发往夹具窗口的 WM_CLOSE 后完成复测。签名更新夹具在本机回环完整安装 2.1.10，再因主程序缺失回滚到 2.1.9。更新测试使用已有测试签名和旧版更新工作进程。
+
+`veyra_live_presentation_tests --capture-no-video` 用视频回放和假采集重开验证真实计时与状态。45.055 秒完成 5 次重开和无帧超时，进入手动重试提示。采集启动测试 23 项通过，包括 3 个 HRESULT、收到视频后清零、10 分钟限制和独立夹具进程的 PID 建议。其余执行的 7 个套件通过，Qt Quick 为 241 通过、0 失败，色彩面板夹具的已知 `groupBypassMask` 警告次数仍为 7。真实 Veyra Qt 进程以 `VEYRA_TEST_ENGINE_HANG_MS=9000` 和 `VEYRA_TEST_CAPTURE_DRIVER_STALLS=1` 测试两次相同驱动等待，中文和英文均两次出现正确提示，每会话只有 1 份转储。普通引擎等待的负对照继续使用原提示。窗口操作、配置及截图探针限于私有夹具，部署的 QML 最后核对与源码一致。
+
+未连接实体采集卡，实卡正常取流、换格式、拔插、厂商驱动行为及安全软件实际隔离场景未复测。仅本地提交，未合并 main、推送或发布。
+
+### 2026-11-22 PS5 高码率 UDP 接收缓存
+
+Windows 有线局域网下，请求 100 Mbps 时周期性卡顿，降到 15/20 Mbps 后改善。固定 Chiaki 的两个 SO_RCVBUF 初始化分支都复用了 0x19000（100 KiB）的协议窗口；新增 0005 补丁，独立请求 4 MiB socket 接收缓存，保留协议窗口和握手不变。同步 build-native.ps1、完整来源验证器、依赖锁与开发文档；新增真实 loopback socket 回归，覆盖新建及传入 socket 两条路径。相同容量的既有社区方案见 [CrisBuen/NLFork](https://github.com/CrisBuen/NLFork)。
+
+本次从 PR 源码配置 services/remoteplay-probe，Release/MSVC 19.33，构建并发 2。复用已核验的固定 Chiaki stage 与 /MD 静态依赖；本机 probe 对已有 sscanf/getenv 报 C4996，私有 CMake 配置补充 _CRT_SECURE_NO_WARNINGS 并保留 /EHsc，未修改产品编译选项。构建目标为 veyra_remoteplay_udp_buffer_tests、veyra_remoteplay_feedback_wire_tests、veyra_remoteplay_native_probe、veyra_remoteplay_core_tests；ctest --test-dir <build-native> -V -E "rp[.]dpapi_profile" --timeout 30 --output-on-failure：82/82 通过（79 个 offline-core、native 初始化、UDP buffer、feedback wire）。两条路径均读回 SO_RCVBUF=4194304、a_rwnd=102400；feedback wire 为 8 个加密 history 报文和 1 个 state 报文。未构建的 DPAPI profile 测试明确排除。完整命令、失败日志和通过记录保留在本次私有验证目录。
+
+此前包含同一 UDP 补丁的 2.2.0 本地产品测试包已编译并完成启动检查，用户反馈 100 Mbps 已流畅；该包另含本机编译适配，不将其视为严格单变量对照。本 PR 本次仅重建上述原生目标，没有重新构建完整 GUI，也没有自动连接 PS5。未测修改后丢包率、端到端延迟或其他机器效果；本次提交仅包含 UDP 修复、构建接线、回归与记录。
+
+### 2026-11-21 撕裂提示复审
+
+在 \`codex/tearing-diagnostics-20261121\` 分开判断 VRR 能力与实际状态。已生效或应用使用 VRR 时跳过，可用 VRR 且送帧率达到刷新率的 90% 时也跳过。其余在固定刷新、持续五秒和有足够样本时可以提示。送帧数用 DXGI 统计差值。提示改成琥珀色并停留 6.5 秒。
+
+构建 \`veyra_tearing_detector_tests\` 和 \`veyra_qml_ui\`，并发 2，记录在 \`E:/项目/Veyra/logs/codex-tearing-diagnostics-20261121/build-20261121-231937\`。单测含现场统计复放共 17 项通过，488 个窗口复放只报告一次。RTX 5070 接 320 Hz 显示器，在实跑窗口和全屏时均检测到可用 VRR、实际未开启。每组 11 个样本，窗口各窗中位数 3.688–4.644 ms，全屏 4.735–7.639 ms，共 0 次误报。私有 UI 探针确认琥珀色提示及原有红色错误样式。全屏样本合成模式未知，独立翻转及驱动强制关闭垂直同步的实机正对照待测。日志在 \`E:/项目/Veyra/logs/codex-batch-review-20261121/tearing\`，手测版在 \`E:/项目/Veyra/tests/codex-tearing-diagnostics-20261121\`。
+
+## 2026-11-21 补帧准心/HUD 保护与剔除区域模式
+
+从本地 main \`eb5fd6d0\` 起独立分支 \`codex/fg-hud-protect-20261121\`。新增默认关闭的独立 HUD 保护，将局部位移估计、置信度、背景修补、补帧专用流向量和生成帧恢复接入共享图。XeSS 收到无 HUD 的输入和预乘 UI。每个剔除区支持全部效果、仅补帧和准心/HUD，旧预设及新画框默认全部效果。仅补帧保留增强真实帧的超分、NR 和 HDR。编辑、几何和模式随预设及会话保存。
+
+\`scripts/acceptance/build-recording-handoff.py --task codex-fg-hud-protect-20261121 --label 2.2.0-hud-protect-test --jobs 2\` 构建主程序及相关目标。日志在 \`E:/项目/Veyra/logs/codex-fg-hud-protect-20261121\`，构建与私有测试版分别在 E 盘同名 build、tests 目录。实际回归和完整命令见 [验收记录](<E:/项目/Veyra/reports/codex-fg-hud-protect-20261121/RESULTS.md>)。修正初次探针漏选生产导出设置、旧测试枚举和测试运行库路径后重测。
+
+RTX 5070 同帧对照，DLSS 2X/4X 拖影 7/13、19/39 → 0，FSR 3.1 和 ANR 2X 各 13/13 → 0，启用时真准心误差 0。真实 HDR 录屏里「仅补帧」框内外亮度差 39.52% → 2.87%，DLSS 2X HEVC 导出 96 帧/60 FPS、64 帧样本的拖影 10 → 0。XeSS HDR10 从真实软件跑过三组配置。1440p/4K 每张真实帧新增 GPU 阶段中位数之和约 0.13/0.21 ms，每张生成帧合成约 0.007/0.009 ms。DLSS 框外逐像素一致性仍有误差，FSR 4 ML、采集卡和真实游戏待实机验收。独立测试版仅本地，用户配置及运行库身份保持。
+
+### 2026-11-21 动态 HUD 复审
+
+\`codex/dynamic-hud-20261119\` 的 \`70241356\` 保留作实验记录，停止并入它的独立开关和事后掩码。在 \`codex/fg-hud-protect-20261121\` 复用固定细边框和稳定底色的识别思路。框选的数字或血条在 A/B 之间变化时写入同一张保护掩码。掩码参与补帧前修复和生成帧恢复，恢复仍取时间最近的真实帧。新增证据只在当前配对有效。保留用户确认的独立 HUD 自动锁定。
+
+\`veyra_qml_ui veyra_repair_fg_tests\` 构建通过，日志 \`E:/项目/Veyra/logs/codex-fg-hud-protect-20261121/build-20261121-233256\`。RTX 5070 上的动态细框夹具，关闭时 DLSS 2× 最大通道误差 196/255。开启后 DLSS 2× 检查 6,738 个变化像素、4× 检查 20,214 个、VFG 2× 检查 6,738 个，最大误差均为 0。静态自动准心、手动椭圆及 200×200 静止块回归通过，真实帧像素误差 0，D3D12 调试层无错误。初版连续平移时误以为是切镜，从而跳过一对帧，最终让跨帧稳定的双边框独立提供屏幕空间证据。
+
+新的动态识别要求窄框里的固定细边框与稳定底色。无边框动态数字、半透明动态 HUD、其他游戏实机和 XeSS 的 SDK 生成图待测。着色器经 staging 校验，测试版仍在 \`E:/项目/Veyra/tests/codex-fg-hud-protect-20261121\`。过程数据和对照见 \`E:/项目/Veyra/reports/codex-batch-review-20261121\`。
+
+### 2026-11-22 平滑背景准心/HUD 复审
+
+同一 HUD 分支在 `c9a8b3a3` 上加强背景位移验证、保守修补和柔边合成。可用的外部光流中位数作为候选，仍须通过图像验证。VFG 独立匹配。不可信时当前补帧输入和流保持原样。动态细框 HUD 仍保留同一对帧内的变化。
+
+`scripts/acceptance/build-recording-handoff.py --task codex-hud-review-20261121 --jobs 2` 构建 UI 与 GPU 测试，96 个着色器校验一致。RTX 5070 的 58 个连续匀速配对最大误差 2 px，开启时两后端 119 张生成帧均保住 84 个准心本体像素，原噪点素材开启时强拖影为 0。命中短标记和 VFG 切镜仍见残留。首次录制误带整框剔除，最终关闭后重跑。八段录屏、1440p/4K GPU 耗时、原始日志和未验边界见 [复审验收](<E:/项目/Veyra/reports/codex-hud-review-20261121/RESULTS.md>)。本轮日志、测试程序、录像和临时文件位于 E 盘同名任务目录。本地隔离测试分支。
+
+### 2026-11-22 两档 60→30 采样
+
+从本地 main `eb5fd6d0` 建立 `codex/half-rate-variants-20261121`。兼容自动去重保留 ID 5 与 #156 行为，原版用 ID 6。保留首份相位、PTS 和半速送显策略。两档实时切换只重置采样器。新档的预设 v24 / 会话 v19 在 `.half-rate-variants` 保存，HUD 的预设 v23 / 会话 v18 保留。列表、节点、预设摘要和状态统一显示九语档位名。
+
+`scripts/acceptance/build-recording-handoff.py --task codex-half-rate-variants-20261121 --jobs 2` 构建主程序和相关测试，91 个 shader 校验一致。时序 506 项通过，1,048,576 项对拍差异 0。生产引擎回放菜单原版/兼容档每秒保留 30/20 张，锁 30 时均取首份。来回切换只创建一次图，revision 保持 2。真应用中英文 320 px 界面、老偏好、两档存档与旧应用的版本错误提示通过。历史预设负对照改用未分配后端号，QA stage 补齐 QtQuick 测试依赖后重跑，控件 7 项和全量 238 项通过。命令、诊断和截图见 [验收](<E:/项目/Veyra/reports/codex-half-rate-variants-20261121/RESULTS.md>)。临时文件和日志位于 E 盘同任务目录。实际采集卡和实体主机待测。本地测试分支。
+
+
+### 2026-11-22 快速转镜的准星保护与暂停日志
+
+在 bf0aacd6 的综合测试版上建立 \`codex/crosshair-recovery-20261122\`。产品提交 0a14a135 将准星匹配从背景位移可信度解耦。固定笔画学习、外观保留、局部背景修复和按时间取较近真实帧的局部兜底在同一补帧流程中完成。异步小计数缓冲记录识别、修复和兜底。961cc45f 排除暂停轮询空等，约 5.16 秒的空等 \`engine-stall\` 从 101 条降为 0 条，播放时注入 60 ms 的实际处理仍记录。
+
+使用 \`scripts/acceptance/build-recording-handoff.py --task codex-crosshair-recovery-20261122 --jobs 2\` 构建 UI、GPU 与效果链测试，复用 \`E:/项目/Veyra/build/codex-github-prs-20261122\`，final 构建记录 build-20261122-131212。测试程序和独立配置在 tests 下同名目录，构建、探针和计时日志在 logs 下同名目录，测试脚本在 tmp 下同名目录。stage 校验 105 个着色器，patched FFmpeg 指纹沿用上一测试版。临时 RGBA 源与早期中间副本已按清单清理，保留播放素材、实录、逐帧统计、对照图和日志。
+
+RTX 5070 的实际 4K 文件逐帧对照中，VFG 中档 2×、VFG 高档 2×、VFG 中档 4× 和 DLSS 2× 的可归因拖影帧分别 39、37、86、60 张降至 0。主方案 VFG 中档 2× 在 258 张有效生成帧中核验两张输入均抠除 247 张。准星移除后约 233 ms 停止修复，0.5 秒后的 74 张生成帧中心裁图一致。八组 HUD 回归通过，平滑夹具两种后端各 119 张生成帧均保留 84 个本体像素。效果链 489 条通过。
+
+e68c597e 缩减稠密光流搜索的粗排采样，保留完整颜色验证。同片段 DLSS 2× 额外 GPU 开销 P95 从 0.739 ms 降至 0.646 ms，仍有 11/252 张超过 0.7 ms。VFG 输入、输出和诊断表的逐文件 SHA-256 对照一致，中档 2× 额外开销 P95 为 0.537 ms。实际程序录制 10 段，加优化后复测 3 段，全部核对为 3840×2160，包含 VFG 中档 2× 与 NR 同时运行。第一次录制脚本仅添加 NR 层，补上显式启用后才计入结果。暂停脚本复核时区分收到暂停请求前正在处理的那一帧和后续轮询。
+
+[T911Ultra 实卡边界、录制、计时与验收](<E:/项目/Veyra/reports/codex-crosshair-recovery-20261122/RESULTS.md>)
+### 2026-11-22 GitHub Issue 跟进
+
+从整合版 `bf0aacd6` 建立 `codex/github-issue-followup-20261122`。处理新虚拟摄像机授权重入、采集补帧准入的相位反馈、采集驱动时钟漂移与自动重连、静止画面去重节奏、MJPEG 残留色彩设置、全屏提交 FPS、NR 窄面板、PS5 触摸板与会话诊断、DLSS 不可用提示以及 DRED 的按进程开关。WAVLINK 现场日志是原生直连，重连按回调频率、时间戳和丢帧共同判断。
+
+`scripts/acceptance/build-recording-handoff.py --task codex-github-issue-followup-20261122 --jobs 2` 构建 16 个目标。已有 ASCII Qt Junction 指向 E 盘物理依赖以避开 MSVC 链接乱码。107 个 shader 与构建校验一致，翻译缺失与占位异常均为 0。补帧预算的 1,800 对夹具与 1440p29.97 DLSS 2X 回放拒绝均为 0。回放提交约 59.9 FPS，1% Low 58.50 FPS。静止 1440p30 开 VFG 2X 后提交约 60 FPS，1% Low 58.98。全屏帧率首版绘制在本机快速失败，改用单个 GPU 绘制后四角像素对照通过。
+
+构建、日志、私有测试程序及临时文件分属 E 盘同名任务目录。逐条处理、复现命令、数据与现场边界见 [验收记录](<E:/项目/Veyra/reports/codex-github-issue-followup-20261122/RESULTS.md>)。
+
+断流夹具中，尾帧已呈现，结束状态却一度读到上一份 50 ms 缓存。结束后改用排空时发布的快照，实时统计缓存继续用于播放中。
+
+## 2026-11-22 · Magpie 优化移植
+
+在 `codex/magpie-perf-20261122` 汇入 `bd8d8a5e`、`3bb19a5d` 和共同基线 `bf0aacd6`。三项优化依据 Magpie 作者提供的私有 `veyra-optimizations.patch`，按现有光流、VFG 准心处理和 F10 统计路径适配。保留 `excludeIdle()`。运行使用已有测试依赖和本地构建产物。
+
+- 构建用 `scripts/acceptance/build-recording-handoff.py --jobs 2 --timeout 870`，编译 QML 应用和 VFG、LiveTiming、SrQuality、LivePresentation、Yuy2Color、GpuTiming 测试。首次增补单测的变量重名修复后通过。目录为 `E:/项目/Veyra/{build,tests,logs,tmp}/codex-magpie-perf-20261122`，stage 核对 107 张着色器、零差异。
+- RTX 5070 实测 NVOF、FidelityFX 全分辨率和半分辨率、双重 FSR 第一遍、4K RGB 夹具加 NR 并将 NVOF 限制到 1080p。移动画面 64 次、HDR 双重 FSR 6 次评估，零次派发拒绝。初版夹具手动关掉计划中的 NR，导致计划校验失败，保持生产计划后通过。移动纹理按位移对齐后的像素 MAE 为零运动 1.758、NVOF 0.281，保留实际输出 PNG。
+- VFG 异步路径 SDR 和 HDR 两种纹理共 2521 项检查通过，包含跳过帧对、切镜和恢复插值。节拍单测 522 项、HDR 全屏统计图层和 GPU 时间戳测试通过。320 FPS 十秒样本的统计快照 P95 为完整计算 3.7 μs、跳过分位计算 0.1 μs。
+
+### 逐帧记录器与补测
+
+- 记录器依据 Magpie 作者私有 `veyra-frame-trace.patch` 适配，使用当前调度、暂停排除和 XeSS 周期。新建文件与最终改名均防覆盖。分析器和测试保留 GPL-3.0-only，HTML 模板内嵌于 Python，用户包审核拒绝分析器源文件和可执行文件。
+- 同一私有 App 的 1440p30 播放 A/B，录制开关两档均为 29.97 次送显每秒。记录模式取得 16813 条事件，记录器丢失 0。与闭环日志对拍为 701 个输入、692 次送显、退出时 9 个未送显任务取消、稳态预览丢弃 0。生成 HTML 报告。半速重放对拍 631 个取样舍弃、1259 次送显和退出时取消 4 个帧。XeSS 确认实际生成，记录到 371 个 Sleep、370 个 Bind、370 个 Present 周期。
+- 构建使用同一 build 脚本和两路并发，耗时 275 秒，含 QML App、Native recorder、Logger、LivePresentation 和 PresentPacing 目标。原生记录器 10 例、Python 分析器 4 例及 Logger 回归均通过，覆盖计时落盘、提前退出、空文件、两种输出文件冲突、溢出和排除暂停。用户包审核的三个分析器拒绝用例通过。
+- T900 实卡使用设备提供的 4K60 MJPEG。实际应用送显约 60 FPS，NR 与 FSR 均运行，NVOF 从 1920×1080 转回 3840×2160。462 次 FSR 评估，0 次派发失败和采集丢帧。RGB 夹具也通过 4K 至 1080p 光流的几何验证。实卡 4K60 NV12 尚未验证。
+- WGC 320 Hz 跟随默认 NR 实测约 125.8 个原始帧、12.5 个生成帧每秒。在本次 HDR 测试场景每秒均有生成帧，数量波动 5 至 29。50% NR 内部尺寸时生成约 95.5 帧每秒。WGC 本轮保持既有节拍策略。冷启动从 WGC 打开到首轮送显，DLSS SR 24.34 秒、RTX Video SR 15.67 秒、Video Effects SR 14.71 秒，模型加载期的原画预览仍待实现。
+- 确认可用管理员权限启动 PresentMon。2.6.0 和 2.5.1 分别只输出 6 条和 2 条记录，无法验收稳定的屏幕显示间隔。完整命令、日志及产物路径见 `E:/项目/Veyra/reports/codex-magpie-perf-20261122/RESULTS.md`。
+
+## 2026-11-25　HUD 全效果保护、实时译文样式与启动音乐
+
+从中心准星修复版 `7316a468` 创建本地分支 `codex/hud-captions-20261125`。源码工作树为 `E:/项目/Veyra/worktrees/hud-captions-20261125`。
+
+- 把 HUD 设置收进一个默认折叠组。列表模式在补帧页独立显示，节点模式放在始终存在的输出节点。新增“剔除所有效果”，原有保护范围仍为默认。用户单独开启新范围时，若没有选中任何识别方式，一并开启静态文字识别。已选的中心准星、手绘 HUD 和动态识别保持各自选择。全效果模式复用源帧保留和末端 GPU 合成，在未经增强的原画上识别、在输出尺寸按遮罩还原。生成帧中的动态 HUD 按子帧位置从相邻原画中选择。未命中像素保留增强。
+- 首次以真实 NGX NR 加曝光跑静态笔画，原来基于增强结果的识别在第 61 帧出现约 11.26/255 的偏差。改为原画识别后，同一用例的采样误差为 0。中心准星和固定边框内变化的状态条也在关闭补帧时对照原画，另以 VFG 3× 验证生成帧。手绘矩形、椭圆的旧范围继续通过对照。RTX 5070 的 13 个 D3D12 图形用例均通过，调试层错误数为 0。HDR 静态文字采样误差为 0；640×360 到 1280×720 的 SR + NR 用例，保护区采样与原画双线性放大的最大窗口平均误差为 0.25/255，区外为 0。素材为合成图形，未做当事人游戏内或 XeSS 送显端到端验收。
+- 实时翻译的“字幕样式”支持视频可见区域内的横纵百分比位置，原文、译文和临时字幕作为一个组布局。色块、RGB 和实时预览取代原生选色窗口。原生字幕窗口像素测试覆盖双语顺序、两个对角和裁切边界。默认启动音乐关闭，用户明确设置为开启时保留。
+- 移除会话自动选择倍率的定时器、参数和控件，手动倍率与已保存的预设继续可读。v25 导入测试实际将旧自动倍率标志置 1 并检验其余字段完整保留。按帧自适应倍率保持独立。严格节奏在文件音频时钟调度里有单独作用，默认关闭，界面仅在文件来源显示。
+- 构建使用 `python -X utf8 E:/项目/Veyra/tmp/hud-captions-20261125/build-local.py <源码工作树> veyra_realtime_preview_tests veyra_subtitle_overlay_tests veyra_repair_fg_tests veyra_preset_library_tests veyra_qml_ui veyra_qml_quick_tests veyra_ui_i18n_tests`，编译输出在 `E:/项目/Veyra/build/codex-hud-captions-20261125`。
+- 同一目录下的 `stage.py --final` 准备隔离的 NVIDIA 本地测试版，`verify.py cpu`、`verify.py gpu` 、`exercise_ui.py` 和 `restart-ui.py` 检查预设、文件调度、字幕栅格、Qt Quick 控件、像素与真实播放器偏好。Qt Quick 共 257 项通过。启动程序实测 RGB (31,151,250) 写为 `#1f97fa`，字幕位置 (72%,18%) 保存，音乐默认静音、可手动开启。重启后实测 HUD 范围、字幕位置、颜色与静音设置全部保留。另运行 `python -B -X utf8 scripts/i18n/extract.py --check` 检查九种翻译。日志目录为 `E:/项目/Veyra/logs/codex-hud-captions-20261125`，试用目录为 `E:/项目/Veyra/tests/codex-hud-captions-20261125`。
+- 最终构建用时 150.7 秒。私有测试 EXE 的 SHA-256 为 `4A4A32AAE4706269968D13A59C066AA0BBAD19BEC6A15D41C301C0C4F8004801`，与构建目录一致。真实应用控件验证结束后，已核对试用目录中 Main.qml 与源码哈希一致。
+
+## 2026-11-25 PS5 键鼠映射与游戏字幕防拖影联测
+
+本地分支 `codex/ps5-input-subtitle-20261125` 从 `af3c59ac` 带入前轮准星与 HUD/译文改动。新增 PushFPS 4.5.3 的游戏字幕识别、补帧前修复与生成帧恢复（`8665f77e`），以及 PS5 微秒鼠标采样、250 Hz 发送目标、动作映射（`d315dd89`）、多档案、界面与输入锁定（`4dc25b55`）。来源及改动记录于 THIRD_PARTY_NOTICES。
+
+构建调用 `python -B -X utf8 E:/项目/Veyra/tmp/codex-ps5-input-subtitle-20261125/build-local.py <工作树> veyra_qml_ui veyra_repair_fg_tests veyra_qml_quick_tests veyra_remoteplay_boundary_tests veyra_moonlight_protocol_tests veyra_ui_i18n_tests`。同一目录的 `stage.py --final` 准备 NVIDIA 手测版；`verify-new.py input quick gpu`、`verify-new.py providers`、`verify-new.py anr-local`、`response.cmd`、`native.py`、`native-cancel.py`、`fullscreen.py cinema|fullscreen`、`persist.py`、`paint.py` 和仓库的 `scripts/i18n/extract.py --check` 执行验收。修正了仅补帧的贴字误差及原生鼠标点击取消改键被吃掉的问题。ANR 首次独立配置缺少可选组件，校验本地已有 19 个文件后重测通过。
+
+构建目录 `E:/项目/Veyra/build/codex-ps5-input-subtitle-20261125`。11 个 D3D12 用例调试层错误为 0，输入边界、135 个 Moonlight 协议检查和 262 个 Qt Quick 检查通过。A/B 为 288 行。中文布局的真实窗口检查了按键与滚轮、光标释放、影院和全屏；真实 PS5 游戏、物理端到端延迟和当事人游戏中的字幕效果待用户手测。播放器已使用独立配置启动并打开键鼠面板。[完整验收、截图、日志和 A/B 表](<E:/项目/Veyra/reports/codex-ps5-input-subtitle-20261125/RESULTS.md>)。
+
+## 2026-11-25 PS5 双布局和鼠标慢移
+
+在 `codex/ps5-input-subtitle-20261125` 的上一版 `b63368db` 后检查手测日志及「继续排查 Claude 线索」的 XY-CtoPS5 调研。行为参考是独立步行／驾驶布局以及精细瞄准与满杆速度分开调节，实现在 Veyra 内完成。步行键位按原档案加载。驾驶默认 W→R2、S→R1，A/D 保持左杆方向并在 80 ms 内渐推满。F6 默认切换且可重绑。切换清除旧动作、积压滚轮和旧鼠标位移，按住的键要松开再触发。各档案持久化两套独立键位。
+
+26 段旧手测的 Windows Raw Input 最大排队记录为 16 ms ×22、31 ms ×3、0 ms ×1，陈旧报告丢弃为零。PS5 鼠标采集移到单独的消息线程。慢移根据非零报告的间隔延长保持期，普通速度仍快速回中。鼠标硬件 DPI 用于归一化，灵敏度单独调整，新增 800 DPI 参考下的满杆速度。336 行回放覆盖 125/500/1000/4000 Hz 和 800/1600/3200 DPI。125 Hz、35 counts/s 的 240 个稳态采样中，归零 12 次变为 0 次。1000 Hz、1000 counts/s 的默认输出从 31.0% 提高到 46.3%，回放末尾归零均为 6 ms。这里的时间由模拟输出读数得到，未测 PS5 实机屏幕端到端延迟。
+
+`tmp/ps5-drive-aim-20261125/build-local.py` 在现有构建目录 `build/codex-ps5-input-subtitle-20261125` 增量构建，日志为 `logs/codex-ps5-input-subtitle-20261125/build-20261125-094539`。`compare.cmd`、`verify.py input quick`、`stage.py --final` 和 `scripts/i18n/extract.py --check` 分别复算回放、运行回归、生成独立本地测试版及核对翻译。远程游玩边界、135 项 Moonlight 协议和 263 项 Qt Quick 检查通过，九种目标语言缺译与占位符错误均为零。测试版沿用用户上次手调配置的本地副本，路径 `tests/ps5-drive-aim-20261125`。真实窗口探针收到鼠标报告，并观察到步行 W、切换时归零、驾驶 W/R2、S/R1 和 D 渐推。重复探针期间前台被切换，完整的真实窗口流程以手测为准。本轮采用手动切换，真机驾驶手感和实际画面延迟仍未验。测试窗口已打开并停在映射面板。
+
+## 2026-11-25 PS5 驾驶刹车与点选录键
+
+用户确认驾驶的刹车／倒车为 L2。驾驶默认 W→R2、S→L2，L2 随 S 释放，并且不触发默认的开镜倍率。读取前版档案时，匹配旧 W/R2、S/R1 且 L2 仍和步行键位相同的驾驶配置才迁移到 L2。其它已保存的驾驶改键继续读回。
+
+手柄图和列表点中按键时立即录入，同一次点击保留粉色高亮，点另一按键改录该按键。原生鼠标事件允许这些界面控件正常接收左键，其他可录制位置仍支持绑定鼠标左键。已去掉第二次点击「改键」，保留取消与清除。
+
+`tmp/ps5-brake-rebind-20261125/build-local.py` 使用原构建目录增量编译，构建日志在 `logs/codex-ps5-input-subtitle-20261125/build-20261125-101239`。输入边界覆盖 S 按住和松开、步行 L2 的切换设定，以及换档时释放输入。实际播放器读入上一版布局，确认 L2 为 S、R1 恢复 R、用户的自定义驾驶叉键 K 保留。Windows 原生点击探针因前台归其它窗口而没有发送点击。界面回归单独验证手柄图、键位列表和取消。九种翻译缺失和占位符错误为 0。运行目录为 `tests/ps5-brake-rebind-20261125`，日志目录为 `logs/ps5-brake-rebind-20261125`。修正版已用独立档案对着映射页启动。
+
+## 2026-11-25 PS5 镜头响应与 GTA V 键位
+
+用户反馈鼠标先动、画面镜头后动。复查 `E:/项目/Veyra/logs/ps5-drive-aim-20261125/manual-player.log`，该轮走采集卡画面加 PS5 仅控制，协商约 60 FPS。仅选采集回调帧率至少 58 的日志窗口。revision 2 保留输入帧率且关闭补帧，11 个窗口的回调到 Present 返回的 P95 中位数为 6.04 ms。revision 4 保留原始帧率并开启补帧，10 个窗口为 17.13 ms。revision 10 启用 60→30 兼容和补帧，256 个窗口为 24.26 ms，其中调度等待 P95 的中位数为 19.23 ms。日志范围从软件收到采集帧起算，未包含主机输入处理、HDMI/采集卡内部、显示器扫描和最终像素发光。
+
+键鼠面板添加「跟手优先」。它保留图及内容帧率选项，给 PS5 串流启用以观测 GPU 就绪为基准的补帧相位。在自动显示同步的采集与 PS5 串流中，最初单独把原帧提前最多 4 ms 的尝试使 1% 低帧落到 47.8。最终改为根据 GPU 就绪分位数提前整组，保持组内间隔。已经拒绝或过期的组可立即送出增强原帧。显示端补帧提供器、固定垂直同步和自定义输出限速沿用既有呈现。GTA V 独立档案复用既有用户鼠标参数，按 Rockstar PC/PlayStation 控制文档映射常用步行和车辆键。F 上下车，F6 独立切换布局，ESC 送游戏菜单，F1 解锁软件。驾驶为 W/R2、S/L2、A/D 和空格/R1。已存在的用户档案保留，首次添加 GTA V 后可以继续改键。参考 [Rockstar PC 操作说明](https://www.rockstargames.com/newswire/article/51974aa3a724o2/rockstar-game-tips-tailoring-your-settings-and-controls-in) 和 [PS5 镜头切换说明](https://support.rockstargames.com/articles/4SLMPiZCrVUVcuL71dBD29/changing-camera-perspective-to-1st-person-in-gtav)。
+
+构建使用 `tmp/ps5-gta-response-20261125/build-local.py`，主程序、实时呈现探针及调度测试的最终构建日志为 `logs/codex-ps5-input-subtitle-20261125/build-20261125-103447`。`fg-ab.py` 以 RTX 5070、1080p60 合成源模拟采集卡，用相同 NR、VFG 2×、60→30 和自动显示同步比较。取稳定后同长 8 秒窗口，两组各 240 张增强原帧，实际送出 240／239 张生成帧。输入帧抵达后到 Present 返回的增强原帧 P95 从 29.334 降至 26.543 ms，生成帧从 12.860 降至 10.310 ms，送帧间隔 P95 为 17.270／17.286 ms，输出 1% 低帧为 56.61／55.94。原始数据在 `reports/ps5-gta-response-20261125/fg-ab.csv`，两次逐帧日志分别在同任务 logs 的 normal 与 responsive。测试值未包含真实鼠标到屏幕的完整链路。
+
+`verify.py input quick`、现有实时调度与时钟单元测试以及九语言提取通过。Qt Quick 265 项通过，输入回归核对 GTA V 两套布局和 135 项 Moonlight 检查。测试版在 `tests/ps5-gta-response-20261125`，使用独立档案。完整 PS5 串流与采集实卡手感待用户验证。
+
+## 2026-11-25 撤回 PS5 跟手优先实验
+
+用户选择稳定性。移除实验开关、偏好读取、提前相位、过期组提前呈现和对应的实验测试分支。送显引擎、桥接和调度回归源码与加入实验之前的 `3810018c` 逐文件一致。GTA V 档案、步行／驾驶切换、L2 刹车／倒车与点击开始改键包含在稳定测试版中。前一节的 A/B 结果仅供追溯。
+
+通过过去的 GTA V 测试档案复制配置到独立的 `E:/项目/Veyra/tests/ps5-gta-stable-20261125/manual-profile`，去除实验偏好。原档案及正在运行的测试进程由用户继续掌控。稳定版沿用原应用的画面处理设置。
+
+`tmp/ps5-gta-stable-20261125/build-local.py` 构建通过，日志在 `logs/codex-ps5-input-subtitle-20261125/build-20261125-104151`。同目录下 `stage.py --final`、`verify.py input quick`、`fg-smoke.py`、实时呈现和时钟单元测试及 `scripts/i18n/extract.py --check` 均已核对。Qt Quick 265 项通过。10 秒 NR + VFG 2× + 60→30 回放送出 301 张增强原帧及 300 张生成帧，送显时限过期记录为 0。日志位于 `logs/ps5-gta-stable-20261125`。稳定版已打开映射面板，前版生成的启动器已指向稳定版。
+
+### 2026-11-25 采集驱动阻塞时停止播放和退出
+
+从本地 main `bc59d457` 建立 `codex/capture-reconnect-isolation-20261125`。现场 Elgato 4K Pro 的 P010 无新帧后，原版在播放线程同步调用 DirectShow Stop、重建采集图和写入 HDR 硬件色调映射属性。转储确认设备控制请求等待时间很长。此轮修复等待期间的应用响应，首次断帧的触发条件需实卡核对。
+
+- 采集图的配置、启动、重连、释放和需要停图的音频恢复在同一个 COM 工作线程上执行。播放线程保留原有帧邮箱和 GPU 身份，在操作完成后再读取采集状态。重连继续沿用原设备和格式、退避预算、第一帧确认以及历史重置。
+- 停止时终止当前播放会话，作废未执行操作和迟到结果。工作线程继续持有采集图、设备租约和解码所用的 D3D12 引用，驱动返回后在原线程收尾。旧会话仍在释放时，新采集轮次会给出稍后重试提示。本地文件可继续播放。经典 DirectShow 枚举的异步结果也可在界面析构时放弃。
+- 保留采集线程专用的等待提示和挂起诊断。模拟永久等待时，最终版的 Stop 到引擎空闲为 61 ms，同一进程随后成功播放本地文件。直接关闭运行中的采集恢复也以退出码 0 结束。播放切换用例中 FFmpeg 打印过一次 D3D12 输入像素格式警告，随后确认文件呈现和正常退出。
+
+构建使用 `python -X utf8 -B -I scripts/acceptance/build-recording-handoff.py --task codex-capture-reconnect-isolation-20261125 --root E:/项目/Veyra/worktrees/capture-reconnect-isolation-20261125 --build-dir E:/项目/Veyra/build/codex-capture-reconnect-isolation-20261125/app --label 2.2.1-capture-reconnect-test --jobs 2 veyra_qml_ui veyra_live_presentation_tests veyra_scheduling_chain_tests veyra_capture_startup_tests veyra_capture_capability_tests`。首次配置时 pkg-config 把物理路径中的中文转成了损坏的路径。使用指向同一依赖实体的现有 ASCII 兼容入口和任务内独立缓存后，通过完整构建和量产入口增量构建。最终构建目录为 `logs/codex-capture-reconnect-isolation-20261125/build-20261125-191451`。
+
+采集启动和格式能力测试分别通过 31 项和 25 项。无首帧时的五次退避与释放设备后的末次尝试均经过真实引擎回放夹具验证。调度回归首次漏传夹具参数退出 2，补齐无音轨素材、输出目录和 playback 模式后通过播放、暂停、定位、恢复与停止。独立启动入口验证可用，测试运行目录从已核验的 NVIDIA 2.2.1 发行包取得运行组件，108 个着色器与本次构建逐文件核对。九语词库 3326 条，缺失和占位符错误均为 0。
+
+本地入口在 `E:/项目/Veyra/tests/codex-capture-reconnect-isolation-20261125/Veyra-capture-reconnect-test.cmd`。原始构建和测试日志在同名 `logs`，过程回执和二进制指纹在同名 `reports/FINAL.json`。无限等待由测试注入，未连接 Elgato 4K Pro 实卡。物理设备何时释放仍取决于 Windows 驱动，整机硬锁和实际 4K60 P010 长跑需现场验证。
+
+## 2026-11-26 Veyra 2.2.2 本地测试版 PS5 双键位
+
+从 2.2.1 稳定测试版的「默认」档案提取步行、驾驶、切换键与鼠标参数，作为唯一内置档案。两套布局新增 V→L3 + R3；F6 切换布局，F1 解锁，驾驶 W→R2、S→L2。旧版生成的 GTA V 档案退出，升级读取时仍保留用户另存档案。本机 2.2.2 启动器使用独立配置，其中只保留用户指定的「默认」。源测试档案未改动。
+
+双键位写入现有 v1 档案的新字段。两个键独立计入按住状态，同布局同快捷键移动到新位置。按键列表改为原始按键及两个映射列，点击单元格立即录键。新建档案使用共用的 DialogTextField。保留上一版已经回退的画面调度。
+
+用 `E:/项目/Veyra/tmp/ps5-keymap-222-20261126/build-local.py` 编译 2.2.2，日志 `E:/项目/Veyra/logs/codex-ps5-keymap-222-20261126/build-20261126-002013`。输入回归初次仍用旧解锁默认值重置测试对象，修正测试并新增组合键队列的按下与释放验收后重新通过，最终日志 `E:/项目/Veyra/logs/ps5-keymap-222-20261126/boundary-final.log`。Qt Quick 266 项及 Moonlight 135 项通过，九语缺译和占位符错误为 0。实际程序私有档案核对全套内置键位和参数、旧档案迁移及两个映射列重开。测试阶段没有连接实体 PS5。
+
+`package.py` 复用 2.2.1 审计通过的 NVIDIA 运行组件，替换 2.2.2 程序、词库、QML 和着色器，校验 ZIP 内 1774 个清单文件。通过 `accept.py cold` 从 ZIP 重新解压并打开映射面板。包和本机启动器在 `E:/项目/Veyra/test-packages/2.2.2-test-20261126`，测试日志及打包清单验收在 `E:/项目/Veyra/logs/ps5-keymap-222-20261126`。
+
+## 2026-11-26 用户态更新后台下载
+
+`codex/github-update-20261126` 从 `5d6f900d` 提取 PR #370 的性能改进。归档请求、写盘、SHA-256 与校验后的清单提交由同一后台线程负责。归档重定向继续使用原有 HTTPS 允许名单和三跳上限，每跳重新设置 512 KiB 接收缓冲。进度在镜像回退时维持单调，取消或退出会丢弃未准备的归档。现有签名检查与独立更新程序继续负责复验、解压、探测和激活。
+
+`E:/项目/Veyra/tmp/github-update-20261126/bench/build.py` 以 `-j1` 编译实际 Qt 更新逻辑和现有更新程序，`serve.py` 运行私有签名夹具。12 路回归通过，覆盖签名和 SHA-256 拒绝、截断、镜像回退、取消、重复启动、退出、三跳限制及准备后显式激活。实际 `UpdateWorker` 的夹具保留上一版本和独立预设。公网、完整播放器的重启窗口及管理员安装未参与。 [回归与性能数据](<E:/项目/Veyra/reports/codex-github-review-20261126/UPDATE-FOLLOWUP.md>)
+
+`compare.ps1` 对照同机回环的 74.1 MB 和 296.4 MB 归档，直连和 302 分别各跑两轮。296.4 MB 经 302 时界面最大事件间隔从 840–1108 ms 降至 21–24 ms，峰值工作集从 264–315 MiB 降至约 21 MiB。下载至进入安装从约 1.35–1.39 秒到 1.55–1.61 秒。直连两档内存差均小于 0.4 MiB。 [原始对照日志](<E:/项目/Veyra/logs/github-update-20261126/final-ab-performance.log>)
+
+对比后保留 512 KiB，归档校验采用 Veyra 已有 OpenSSL Crypto 的 EVP SHA-256。签名清单与安装子进程的独立复验沿用原实现。`compare-tuning.ps1 -Copies 4` 在同机 296.4 MB 回环测得，1 MiB 和 2 MiB 缓冲的 302 下载约 1.39–1.45 秒，工作集升到约 22 或 24 MiB。512 KiB 加 EVP 时，经 302 从基线的 1.382–1.403 秒降至 0.408–0.430 秒，界面最大间隔从 890–1081 ms 降至约 24 ms，工作集约 21 MiB。直连从 1.423–1.517 秒降至 0.442–0.454 秒。模拟 100 Mbps 的直连及 302 在 74.1 MB 下约 5.94–5.96 秒，两版本 P95 均约 4.6 ms。 [缓冲和 SHA-256 对照](<E:/项目/Veyra/logs/github-update-20261126/tuning-buffer.log>) · [100 Mbps 原始日志](<E:/项目/Veyra/logs/github-update-20261126/tuning-limited.log>)
+
+最终源码独立编译，12 路下载、失败与实际更新器用例重跑全过。以 `compare-tuning.ps1 -Limited -OpenSsl -RedirectOnly -Copies 1 -PairCount 2` 复查同一 100 Mbps 302，流式下载期间最大心跳间隔从 5.45–5.95 ms 到 5.21–5.66 ms，进入安装的交接间隔从 32.15–33.83 ms 到 22.40–22.44 ms，首次的单次 57 ms 峰值未复现。 [最终功能回归](<E:/项目/Veyra/logs/github-update-20261126/evp-archive-regressions.log>) · [交接相位对照](<E:/项目/Veyra/logs/github-update-20261126/tuning-limited-recheck.log>)
+
+## 2026-11-27 GitHub 审查续办、分项验收和积压关闭
+
+从本地 main `e9a60ec3` 开始，复查 11 月 26 日的 47 个 PR、当天新增修复和 173 条当时仍开放的 Issue。复用 `build/codex-github-fixes-20261126` 与同任务单套应用。`3ed0d003` 纳入 PS5 唤醒、Xbox 控制器、加密的网络历史、虚拟摄像机和 WASAPI 增量，`05c47411` 纳入 CFR、自启、PS5 触觉和 Xbox D3D11VA。`3f710380` 集成 #343 的 FSR 版本和 RCAS、#253 的 RIFE 中点预算、#356 的本机授权录制、#275 的 PS5 启动音画、#262 的 LAN 登录 PIN、#331 的 Unicode 着色器和部分预设，以及普通视频截图。 [验证报告](<E:/项目/Veyra/reports/codex-github-completion-20261127/RESULTS.md>) · [关闭依据](<E:/项目/Veyra/reports/codex-github-completion-20261127/CLOSED.md>) · [保留的范围](<E:/项目/Veyra/reports/codex-github-completion-20261127/OPEN-PR-REVIEW.md>)
+
+Windows Release 使用 `build-local.py` 和 `-j2`，授权与性能测试使用独立配置。节点预设初次适配误用了主线已删除的字段，修正为保全现有 VFG 后端、档位及倍数。更新 PS5 会话指针后同步修复产品边界测试的旧字段名。最终 `build-20261127-014724` 的 11 个目标通过，3,568 条文案九语无缺失。 [构建日志](<E:/项目/Veyra/logs/codex-github-fixes-20261126/build-20261127-014724/compile.log>) · [预设、回环与 UI 回归](<E:/项目/Veyra/tests/codex-github-completion-20261127/candidate-cpu-20261127-014815/result.json>)
+
+4K60 文件截图四轮的预览跳帧 16 → 0，PNG 后台完成中位 121.4 → 146.0 ms。GTA 1440p29.97 加 VFG 2× 的最终 A–B–B–A 均约 59.67 FPS，候选 1% Low 58.66–58.83 FPS，无超过 50 ms 的送显间隔。CFR 30/60、F9、32 位/64 位虚拟摄像机、D3D11VA、PS5 静音 WASAPI、Whisper/Parakeet 全模型都有原始验收记录。实体采集卡、主机、Arc、管理员安装和缺现场证据的报告保留复测。 [最终实片与 HDR 截图](<E:/项目/Veyra/logs/codex-github-fixes-20261126/final-abba-20261127-014913>)

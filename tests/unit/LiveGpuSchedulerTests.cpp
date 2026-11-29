@@ -93,6 +93,26 @@ int main(){
         check(!reduced.recovering(),"reduced affordability query does not touch recovery state");
     }
     {
+        veyra::engine::FgRecoveryBudget rife;
+        constexpr int64_t now=10000000,outputInterval=111111;
+        rife.complete(32,true,false,now,24);
+        const auto fitsMidpoint=[&](int64_t lead){
+            return rife.canAdmitReduced(now,now+lead,outputInterval,0,0,rife.singleInterpolationCost(now),0);
+        };
+        check(!rife.admit(now,now+200000,0,0),"RIFE two-output group misses its deadline");
+        check(!fitsMidpoint(130000),"RIFE midpoint waits for a measured interpolation");
+        rife.observeSingleInterpolation(15,now,false);
+        check(fitsMidpoint(130000),"RIFE real first span fits a later midpoint");
+        check(!fitsMidpoint(100000),"RIFE fixed preparation makes the midpoint miss where half the group would fit");
+        rife.observeSingleInterpolation(18,now,true);
+        check(!fitsMidpoint(130000),"RIFE actual midpoint time protects against a cheaper first output");
+        rife.complete(26,true,false,now,18,false);
+        check(rife.predicted(now)==32,"RIFE midpoint timing does not lower the full-group estimate");
+        check(!rife.singleInterpolationCost(now+20000001),"RIFE single interpolation timing expires");
+        rife.reset();
+        check(!rife.singleInterpolationCost(now)&&!rife.predicted(now),"RIFE reset clears both timing scopes");
+    }
+    {
         veyra::engine::FgRecoveryBudget queued;
         queued.complete(10,true,false,10000000,4);
         check(queued.admit(10000000,10020000,0,0),"idle GPU can fit the measured batch");
@@ -161,7 +181,8 @@ int main(){
     {
         using veyra::engine::FgCostSettling;
         FgCostSettling settling;const int64_t pair=333667;int64_t t=100000000;
-        check(!settling.observe(false,true,t),"the first evaluation is a steady sample");
+        check(!settling.observe(false,false,t-pair),"the history seed is not an interpolation sample");
+        check(settling.observe(false,true,t),"the first interpolation is a warmup sample");
         check(!settling.observe(false,true,t+=pair),"continuous evaluations are steady samples");
         check(!settling.observe(true,false,t+=pair)&&!settling.observe(false,true,t+=pair),"one skipped pair hides nothing");
         check(!settling.observe(false,false,t+=pair),"a group without FG is no sample of FG");
@@ -186,7 +207,7 @@ int main(){
         t+=FgCostSettling::kIdle100ns;
         settling.observe(false,true,t);settling.observe(false,true,t+=pair);settling.observe(false,true,t+=pair);settling.observe(true,false,t+=pair);
         check(settling.holdUntil()-t==20000000,"the next failed probe starts over at 2 s");
-        settling.reset();check(!settling.holding(t)&&!settling.observe(false,true,t+FgCostSettling::kIdle100ns),"settings revision reset clears everything");
+        settling.reset();check(!settling.holding(t)&&settling.observe(false,true,t+FgCostSettling::kIdle100ns),"settings revision reset rearms the first interpolation");
         // Field log 2026-10-31, 4K30 VFG High on an RTX 5060 Ti: base 3.4 ms with FG and
         // 1.45 ms without, 23.1 ms running continuously, 39.6 ms (fullscreen) or 28.5 ms
         // (window) after 2 s of skipping. One second of FG at 33 ms starts it, as a
@@ -236,7 +257,46 @@ int main(){
     check(phase.select(10000200,420000,333333,4)==375000,"4X keeps measured readiness plus jitter margin");
     phase.observe(10000201,415000); // legacy 420000 minus the 0.5 ms margin
     check(phase.select(10000202,420000,333333,4)==420000,"slow batch immediately restores conservative phase");
-    check(phase.select(21000000,420000,333333,4)==420000,"stale readiness cannot shorten a new pair");
+    check(phase.select(21000000,420000,333333,4)==420000,"stale readiness retains the previous phase");
+    {
+        veyra::engine::LivePairLatency steady;
+        constexpr int64_t time=22500000,period=333334,slot=period/2;
+        const auto normal=steady.select(time,350000,period,2);
+        const auto shortPhase=steady.select(time+slot,173000,slot,2,0,false,false);
+        check(normal==350000&&shortPhase==173000,"the first-copy span has its own short-pair phase limit");
+        check(steady.enforceAdmissionFloor(180000,173000,shortPhase)==173000,"the short pair retains its admission limit");
+        check(steady.select(time+3*slot,350000,period,2)==normal,"the next regular pair retains its phase after an isolated correction");
+    }
+    {
+        using namespace veyra::engine;
+        LivePairLatency adaptive;
+        FgRecoveryBudget budget;
+        constexpr int64_t interval=333667,legacy=360000;
+        unsigned rejected=0;
+        int64_t minimum=legacy,previous=legacy;
+        for(int i=0;i<1800;++i){
+            const int64_t now=22000000+int64_t(i)*interval;
+            const int64_t callback=now-6000-(i%30==0?12000:0);
+            budget.complete(12.7,true,false,now,6.8);
+            const auto required=budget.requiredDeadlineLead(now,.35,.25);
+            const auto needed=now+required-callback+interval/2;
+            auto delay=adaptive.select(now,legacy,interval,2);
+            delay=adaptive.enforceAdmissionFloor(needed,legacy);
+            if(!budget.admitBy(callback+delay-interval/2,now+required)){
+                ++rejected;
+                adaptive.observe(now,needed);
+            }else adaptive.observe(now,interval/2+1400); // a lower ready-time estimate
+            if(i>=60){
+                minimum=std::min(minimum,delay);
+                if(i%30==0)check(delay-previous<20000,"no starvation phase jump");
+            }
+            previous=delay;
+        }
+        check(rejected==0&&minimum<legacy-100000,"reported 29.97 Hz loop converges below legacy with no rejection");
+        check(adaptive.select(800000000,legacy,interval,2)==previous,"a long sample gap retains the settled phase");
+        check(adaptive.enforceAdmissionFloor(legacy+20000,legacy)==legacy,"overload cannot extend the phase beyond its bound");
+        check(!budget.admitBy(100,101),"one tick of missing deadline budget rejects");
+    }
     for(unsigned multiplier:{2u,4u,6u}){
         phase.reset();
         const int64_t interval=333667,ready=120000;

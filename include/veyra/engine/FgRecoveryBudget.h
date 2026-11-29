@@ -1,17 +1,19 @@
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <deque>
 #include <optional>
-#include <vector>
 
 namespace veyra::engine {
 // Revision-scoped costs survive temporal-history resets. Old GPU pressure
 // expires by wall time, rather than requiring successful FG to replace it.
 class FgRecoveryBudget {
     struct Sample {int64_t time;double ms;};
+    static constexpr size_t kMaxSamples=64;
     std::deque<Sample> base_,fg_,warmup_;
+    std::optional<std::deque<Sample>> first_,midpoint_;
     bool limited_=false;
     unsigned recoveryPairs_=0;
     bool recordAdmission(bool fits){
@@ -21,19 +23,34 @@ class FgRecoveryBudget {
     }
     static void add(std::deque<Sample>& values,int64_t now,double ms){
         if(!std::isfinite(ms)||ms<0)return;
-        while(!values.empty()&&(values.size()>=64||values.front().time<now-10000000))values.pop_front();
+        while(!values.empty()&&(values.size()>=kMaxSamples||values.front().time<now-10000000))values.pop_front();
         values.push_back({now,ms});
     }
     static std::optional<double> p95(const std::deque<Sample>& values,int64_t now,int64_t age){
-        std::vector<double> current;
-        for(const auto& sample:values)if(sample.time>=now-age)current.push_back(sample.ms);
-        if(current.empty())return {};
-        const auto index=(current.size()*95+99)/100-1;
-        std::nth_element(current.begin(),current.begin()+index,current.end());return current[index];
+        std::array<double,kMaxSamples> current;
+        size_t count=0;
+        for(const auto& sample:values)if(sample.time>=now-age)current[count++]=sample.ms;
+        if(!count)return {};
+        const auto index=(count*95+99)/100-1;
+        std::nth_element(current.begin(),current.begin()+index,current.begin()+count);
+        return current[index];
     }
 public:
-    void reset(){base_.clear();fg_.clear();warmup_.clear();limited_=false;recoveryPairs_=0;}
+    void reset(){base_.clear();fg_.clear();warmup_.clear();first_.reset();midpoint_.reset();limited_=false;recoveryPairs_=0;}
     void fgCost(double ms,int64_t now){add(fg_,now,ms);}
+    void observeSingleInterpolation(double ms,int64_t now,bool midpoint){
+        auto& samples=midpoint?midpoint_:first_;
+        if(!samples)samples.emplace();
+        add(*samples,now,ms);
+    }
+    // A 3X prefix includes the pair preparation and the first output. Use the
+    // larger of that measurement and the actual midpoint when both are recent.
+    std::optional<double> singleInterpolationCost(int64_t now)const{
+        const auto first=first_?p95(*first_,now,20000000):std::nullopt;
+        const auto midpoint=midpoint_?p95(*midpoint_,now,20000000):std::nullopt;
+        if(first&&midpoint)return std::max(*first,*midpoint);
+        return first?first:midpoint;
+    }
     // fgCostComparable=false marks a group whose FG stage did less work than a
     // full group (a reduced 2X group): its FG time must not lower the
     // full-group FG estimate. Its BASE cost is still recorded - the base work
@@ -81,17 +98,25 @@ public:
         if(!base||!fg||interval<=0||(*base+*fg)*10000>double(interval))return 0;
         return int64_t(*fg*10000);
     }
-    bool canAdmit(int64_t now,int64_t deadline,double elapsed,double present,bool warmingHistory=false,double queuedMs=0)const{
+    // The minimal signed deadline lead, in host-clock ticks, with the
+    // same grace and CPU/queue accounting as the capture admission check.
+    int64_t requiredDeadlineLead(int64_t now,double elapsed,double present,bool warmingHistory=false,double queuedMs=0)const{
         const auto cost=predicted(now,warmingHistory);
         // FG has not been submitted at admission. CPU time can at most cover
         // the base work; it must never erase the cost of future FG calls.
         const double queued=std::isfinite(queuedMs)?std::max(0.0,queuedMs):0.0;
-        const double progress=std::clamp(elapsed,0.0,queued+baseCost(now).value_or(0));
-        const bool fits=double(deadline-now)/10000+10>=std::max(0.0,queued+cost.value_or(0)-progress)+std::max(0.0,present);
-        return fits;
+        const double progress=std::clamp(std::isfinite(elapsed)?elapsed:0.0,0.0,queued+baseCost(now).value_or(0));
+        const double need=std::max(0.0,queued+cost.value_or(0)-progress)+std::max(0.0,present);
+        return int64_t(std::ceil((need-10.0)*10000));
+    }
+    bool canAdmit(int64_t now,int64_t deadline,double elapsed,double present,bool warmingHistory=false,double queuedMs=0)const{
+        return deadline-now>=requiredDeadlineLead(now,elapsed,present,warmingHistory,queuedMs);
     }
     bool admit(int64_t now,int64_t deadline,double elapsed,double present,bool warmingHistory=false,double queuedMs=0){
-        return recordAdmission(canAdmit(now,deadline,elapsed,present,warmingHistory,queuedMs));
+        return admitBy(deadline,now+requiredDeadlineLead(now,elapsed,present,warmingHistory,queuedMs));
+    }
+    bool admitBy(int64_t deadline,int64_t earliestDeadline){
+        return recordAdmission(deadline>=earliestDeadline);
     }
     // strictFirstOutput=false reproduces the 1.4.0 rule: only the whole group
     // against its last deadline. true additionally requires the first output to
@@ -151,8 +176,11 @@ public:
             return false;
         }
         if(!evaluated)return false;
+        // An A=B reset warms the history seed. The first interpolation is still cold.
+        const bool first=lastEvaluated_==0;
         const bool idle=lastEvaluated_&&now-lastEvaluated_>=kIdle100ns;
         lastEvaluated_=now;
+        if(first)return true;
         if(idle){left_=kEvaluations;recorded_=0;probing_=true;}
         if(left_){--left_;return true;}
         if(probing_&&++recorded_>=kProbeGroups){probing_=false;failures_=0;}

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include <mutex>
 #include "SessionInbox.h"
 #include <array>
 #include <chrono>
@@ -38,6 +39,9 @@ struct NativeSnapshot {
     bool started=false,connected=false;
     std::uint64_t warnings=0,errors=0,videoCallbacks=0,audioCallbacks=0;
     int lastQuitReason=0,lastApiError=0;
+    uint32_t applicationReason=0;
+    enum class SessionAdvice { None, Account, Registration, InUse, Version, Rejected };
+    SessionAdvice sessionAdvice=SessionAdvice::None;
     uint64_t callbackRejected=0,packetReceived=0,packetLost=0;
     uint64_t transportErrors=0,assemblyErrors=0;
     bool automaticRetryAllowed=true;
@@ -52,7 +56,7 @@ public:
     ~ChiakiBackend();
     ChiakiBackend(const ChiakiBackend&)=delete;
     ChiakiBackend& operator=(const ChiakiBackend&)=delete;
-    // All methods, including snapshot(), must be called from one session-owner thread,
+    // All methods except serialized controller submission must run on the session-owner thread,
     // NEVER from a Chiaki callback. This object is not a renderer or a decoder.
     // discardMedia (PS5 手柄控制): video samples are counted and accepted without
     // a copy, audio goes to a no-op sink, so Chiaki keeps its reference-frame
@@ -67,6 +71,7 @@ public:
     ControllerFeedback takeFeedback();
 private:
     struct Impl;
+    std::mutex controllerMutex_;
     std::unique_ptr<Impl> p_;
 };
 struct PairResult {

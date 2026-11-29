@@ -35,7 +35,7 @@ bool TiledImageProcessor::process(gfx::D3D12DeviceContext& ctx,gfx::CommandSlotR
     // and at source size otherwise.
     desc.fixedExecutionPlan.reset();desc.fixedExecutionPlanError.clear();desc.runtimeNodeOrder=false;
     pipeline::EnhanceGraph graph(ctx,ring);
-    if(!graph.initialize(desc)||!graph.createViews())return false;
+    if(!graph.initialize(desc,&cancel)||cancel||!graph.createViews())return false;
     AVFrame* raw=av_frame_alloc();
     const auto freeFrame=[](AVFrame* p){av_frame_free(&p);};
     std::unique_ptr<AVFrame,decltype(freeFrame)> frame(raw,freeFrame);
@@ -66,6 +66,8 @@ bool TiledImageProcessor::process(gfx::D3D12DeviceContext& ctx,gfx::CommandSlotR
         // (or a nonempty additional chain) before the first tile is processed.
         tileSettings.color=desc.color;tileSettings.additionalColors=desc.additionalColors;
         tileSettings.additionalColorCount=desc.additionalColorCount;
+        tileSettings.videoDenoiseEnabled=desc.videoDenoiseEnabled;
+        tileSettings.videoDenoise=desc.videoDenoise;
         tileSettings.antiAlias=desc.antiAlias[0];
         for(uint32_t i=1;i<kMaxAntiAliasInstances;++i)
             if(desc.antiAlias[i].configured()){tileSettings.additionalAntiAlias[i-1]=desc.antiAlias[i];tileSettings.additionalAntiAliasCount=i;}

@@ -29,17 +29,16 @@ Window {
     // The software scene graph cannot draw the Shape background. Keep the native
     // window opaque as well, including while its first frame is being produced.
     color: typeof vySoftwareUi !== "undefined" && vySoftwareUi ? (cinema ? Theme.videoBlack : Theme.bgOuter) : "transparent"
-    // 游戏模式 click-through (ui/GamePassthrough.h): Qt's own flags, so Qt keeps the
-    // window's layered/transparent/no-activate styles in both interface renderers.
     flags: Qt.Window | Qt.FramelessWindowHint
-           | (veyra.passthroughActive ? Qt.WindowTransparentForInput : 0)
-           | (veyra.gameInputActive ? Qt.WindowDoesNotAcceptFocus : 0)
     title: "Veyra " + veyra.version
 
     // Page ids match the prototype's PAGES keys so a design screenshot and an
     // app screenshot can be compared under the same name.
     property string page: "home"
     readonly property bool onboardingActive: onboarding.visible
+    readonly property int controllerInset: controllerPanel.rightInset
+    readonly property int videoAreaWidth: Math.max(0, width - controllerInset)
+    onControllerInsetChanged: Qt.callLater(videoHost.syncRect)
     // The node page splitter: height of its video card (picture + 40px bar).
     property real nodeVideoHeight: 330
     // Every navigation goes through here: "专业" means the node page while the
@@ -56,9 +55,8 @@ Window {
     readonly property real testAspect: test.aspect !== undefined ? test.aspect : 0
     readonly property bool cinema: page === "min"
     // Frameless Qt on this Windows build turns Window.Maximized into FullScreen
-    // (taskbar mark flips true; video fills 0,0 and Pro panels vanish). Track a
-    // manual "fill the monitor work area" state instead, and keep visibility Windowed
-    // so 专业/节点 keep their side and bottom panels.
+    // (Pro/Node panels vanish). Track a manual "fill the monitor work area"
+    // state instead, and keep visibility Windowed so side panels stay.
     property bool windowMaximized: false
     property real restoreX: 80
     property real restoreY: 80
@@ -84,6 +82,9 @@ Window {
         Qt.callLater(function () { videoHost.syncRect() })
     }
     function toggleMaximized() {
+        if (fullRestorePending) return
+        // The dock's restore button must also leave fullscreen, using the same
+        // saved window state and cleanup as F11 / the transport button.
         if (fullscreen) { toggleFullscreen(); return }
         applyWindowMaximized(!windowMaximized)
     }
@@ -97,7 +98,6 @@ Window {
     // 16:9 until a source reports its own shape: a PS5 / capture session has no
     // aspect while it connects, and 2.39 then left a thin black strip.
     property real filmAspect: 16 / 9
-    readonly property bool gameAligned: fullscreen && veyra.gameMode && !veyra.gameScaledPreview
     readonly property real reportedAspect: veyra.previewAspect
     onReportedAspectChanged: if (reportedAspect < 0.2) fitToFilm(16 / 9)
     property string lastPage: "home"
@@ -228,6 +228,29 @@ Window {
         strokeColor: root.cinema ? "transparent" : Theme.stroke
     }
 
+    // Below the fullscreen quick-adjust panels. In normal windows the same
+    // backdrop belongs to the page's video area, above the opaque card itself.
+    Item {
+        id: fullscreenBackgroundHost
+        anchors.fill: parent
+    }
+    FullscreenBackground {
+        id: ultrawideBackground
+        readonly property Item previewHost: root.fullscreen ? null
+            : root.shownPage === "pro" ? proPage.videoBackgroundHost
+            : root.shownPage === "node" ? nodePage.videoBackgroundHost
+            : root.shownPage === "min" ? minPage.videoBackgroundHost : null
+        parent: previewHost || fullscreenBackgroundHost
+        width: videoHost.width
+        height: videoHost.height
+        active: root.shownPage === root.page && veyra.hasSource
+            && (previewHost !== null || (root.fullscreen && root.page !== "home" && root.page !== "set"))
+            && (veyra.aspectMode === 0 || veyra.aspectMode >= 4)
+        pictureAspect: root.reportedAspect
+        pixelRatio: root.Screen.devicePixelRatio
+        settingsOpen: root.page === "set" && settingsPage.section === "look"
+    }
+
     // The one host item for the native video window; main.cpp finds it by name.
     // Exactly one must exist in the tree: an earlier version had a copy in each
     // page and the engine bound its swapchain to a hidden, zero-sized one.
@@ -279,17 +302,14 @@ Window {
     // numbers rather than read from a laid-out child. A child reports 0x0 on the
     // frame the user opens a file, and that once produced a 1x1 swapchain.
     function videoRect() {
-        if (fullscreen && veyra.gameMode &&
-            veyra.gameVideoRect.width > 0 && veyra.gameVideoRect.height > 0)
-            return veyra.gameVideoRect
         // Fullscreen is a video-only viewport (AppShell): the picture is the screen
         // and the controls float above it in their own window (FullscreenBar).
         if ((fullscreen || (maximized && page === "min")) && page !== "home" && page !== "set")
-            return { x: 0, y: 0, width: width, height: height }
+            return { x: 0, y: 0, width: videoAreaWidth, height: height }
         switch (page) {
         case "min":
             // .min .stage: full width, height = the picture height.
-            return { x: 0, y: 0, width: width, height: Math.round(pictureHeight) }
+            return { x: 0, y: 0, width: videoAreaWidth, height: Math.round(pictureHeight) }
         case "pro":
             // Share the page's responsive header, transport and status dimensions.
             // A second fixed-height formula let the HWND cover the playback bar.
@@ -297,7 +317,7 @@ Window {
         case "node":
             return nodePage.videoViewport
         case "exp":
-            return ExportLayout.calculate(width, height, exportPage.compactTab).video
+            return ExportLayout.calculate(videoAreaWidth, height, exportPage.compactTab).video
         default:
             return { x: 0, y: 0, width: 0, height: 0 }
         }
@@ -308,6 +328,7 @@ Window {
     Item {
         id: pages
         anchors.fill: parent
+        anchors.rightMargin: root.controllerInset
         // In fullscreen the picture covers the page, and the native video window
         // passes the pointer through: a hidden page control must not take a click
         // meant for the picture.
@@ -338,6 +359,7 @@ Window {
             onVideoViewportChanged: if (root.page === "pro" && !root.fullscreen) videoHost.syncRect()
             home: pages
             onboardingActive: root.onboardingActive
+            playlistActionEnabled: root.playlistActionEnabled
             overlay: root.quickPanelShown && root.page === "pro"
             onRequestFullscreen: root.toggleFullscreen()
             onRequestPage: p => root.goPage(p)
@@ -368,8 +390,11 @@ Window {
             id: settingsPage
             pageId: "set"
             home: pages
+            fullscreenBackground: ultrawideBackground
+            fullscreenDisplays: root.fullscreenDisplays
             onRequestPage: p => {
-                if (p === "translation") dialogs.open(p)
+                if (p === "perf-diagnostics") perfDialog.open()
+                else if (p === "translation" || p === "update" || p === "xbox") dialogs.open(p)
                 else root.goPage(p)
             }
         }
@@ -379,15 +404,17 @@ Window {
     DialogHost {
         id: dialogs
         anchors.fill: parent
+        anchors.rightMargin: root.controllerInset
+        controllerPanel: controllerPanel
         onboardingActive: root.onboardingActive
         // The dialogs open the source through the bridge; show the picture.
         onStartPs5: if (root.page === "home") root.goPage("min")
         onStartMoonlight: if (root.page === "home") root.goPage("min")
-        onStartXbox: if (root.page === "home") root.goPage("min")
-        onStartScreen: {
-            if (root.page === "home") root.goPage("min")
-            if (veyra.screenOptions.passthrough === true) root.enterGameFullscreen()
+        onStartXbox: {
+            if (root.page === "set") root.goPage("pro")
+            else if (root.page === "home") root.goPage("min")
         }
+        onStartScreen: if (root.page === "home") root.goPage("min")
         onStartScreenCrop: {
             root.goPage("min")
             screenCrop.begin(veyra.screenOptions)
@@ -436,7 +463,10 @@ Window {
     // The dock floats above every page and retracts on its own.
     TopDock {
         id: dock
-        anchors.horizontalCenter: parent.horizontalCenter
+        width: root.videoAreaWidth
+        controllerPanelAvailable: root.controllerEntryAvailable
+        controllerPanelOpen: controllerPanel.opened
+        onRequestControllerPanel: root.toggleControllerPanel()
         // The node page is the professional mode's node view.
         currentPage: root.page === "node" ? "pro" : root.page
         maximized: root.maximized || root.fullscreen
@@ -506,10 +536,21 @@ Window {
     // Set before the visibility changes: Windows resizes the window first, and the
     // cinema rule would otherwise snap that fullscreen size back to the film.
     property bool fullTarget: false
+    property int fullRestoreVisibility: Window.Windowed
     property bool fullRestoreMaximized: false
-    // Windows may briefly report Windowed while restoring a maximized window.
-    // Keep cinema sizing out of that native transition, without a polling timer.
+    // Keep cinema sizing suspended while Windows restores or moves a window.
     property bool fullRestorePending: false
+    property var fullscreenPlacement: null
+    readonly property var fullscreenDisplays: Qt.application.screens.length > 0 ? veyra.fullscreenDisplays() : []
+
+    onFullscreenDisplaysChanged: Qt.callLater(checkFullscreenDisplay)
+    function checkFullscreenDisplay() {
+        const placement = fullscreenPlacement
+        if (placement && !fullscreenDisplays.some(display => display.id === placement.target)) {
+            restoreFullscreenWindow(true)
+            toast.show(qsTr("全屏显示器已断开，已恢复窗口。"), true)
+        }
+    }
     property bool fullLocked: false
     // Fullscreen quick-adjust panel (Home): the professional mode's own controls
     // over the picture - the list inspector (with the performance orbs) in list
@@ -536,10 +577,7 @@ Window {
         quickPanel = false
         if (quickReturnPage !== "") { const p = quickReturnPage; quickReturnPage = ""; switchPageInstantly(p) }
     }
-    onQuickPanelShownChanged: {
-        veyra.logUi("ui-fullscreen", "quick panel shown=" + quickPanelShown)
-        veyra.setGamePanelOpen(quickPanelShown)
-    }
+    onQuickPanelShownChanged: veyra.logUi("ui-fullscreen", "quick panel shown=" + quickPanelShown)
     FullscreenTimingPanel {
         anchors.right: parent.right
         anchors.top: parent.top
@@ -549,48 +587,6 @@ Window {
         visible: root.quickPanelShown && veyra.hasSource
         onCloseRequested: root.closeQuickPanel()
         z: 75
-    }
-    // 游戏模式 (屏幕捕获 → 游戏模式): fullscreen on the captured monitor (or the
-    // monitor of the captured window); the bridge then makes the picture click-through
-    // so the program underneath keeps the keyboard, mouse and gamepad.
-    function enterGameFullscreen() {
-        const i = veyra.gameModeScreenIndex()
-        const screens = Qt.application.screens
-        if (i >= 0 && i < screens.length) {
-            const s = screens[i]
-            const inside = x + width / 2 >= s.virtualX && x + width / 2 < s.virtualX + s.width &&
-                           y + height / 2 >= s.virtualY && y + height / 2 < s.virtualY + s.height
-            if (!inside) {
-                if (fullscreen) toggleFullscreen()
-                x = s.virtualX + Math.max(0, Math.round((s.width - width) / 2))
-                y = s.virtualY + Math.max(0, Math.round((s.height - height) / 2))
-            }
-        }
-        if (!fullscreen) toggleFullscreen()
-        veyra.logUi("game-mode", "fullscreen for game mode on screen " + i)
-    }
-    Connections {
-        target: veyra
-        // Home: the adjust panel takes the input back / gives it to the program again.
-        // Ctrl+Alt+Home: leave the fullscreen picture (and with it the click-through).
-        function onGameHotkey(which) {
-            if (which === 1) {
-                root.closeQuickPanel()
-                if (root.fullscreen) root.toggleFullscreen()
-                return
-            }
-            if (!root.fullscreen) return
-            root.fullLocked = false
-            root.toggleQuickPanel()
-        }
-        function onGameModeStopped(reason) {
-            if (root.fullscreen) root.toggleFullscreen()
-            toast.show(reason, true)
-        }
-        function onGameModeChanged() {
-            videoHost.syncRect()
-            if (veyra.gameInputActive && playlistWindow.visible) playlistWindow.hide()
-        }
     }
     onFullscreenChanged: {
         veyra.setPresentationFullscreen(fullscreen)
@@ -604,28 +600,67 @@ Window {
         fullHide.restart()
         videoHost.syncRect()
     }
+    function restoreFullscreenWindow(disconnected) {
+        const previous = fullscreenPlacement
+        const reposition = previous !== null && (previous.moved || disconnected)
+        const restoreMax = fullRestoreMaximized
+        fullscreenPlacement = null
+        fullRestorePending = reposition || restoreMax
+        fullTarget = false
+        visibility = Window.Windowed
+        Qt.callLater(function() {
+            if (reposition) {
+                veyra.placeFullscreenWindow(root, previous.origin, previous.rect)
+                videoHost.syncRect()
+            }
+            if (restoreMax) {
+                windowMaximized = false
+                applyWindowMaximized(true)
+            }
+            root.fullRestorePending = false
+        })
+        veyra.logUi("ui-fullscreen", "enabled=" + fullscreen)
+    }
+    function enterFullscreenOnDisplay(origin, target) {
+        fullscreenPlacement = null
+        let moved = false
+        if (target) {
+            const rect = Qt.rect(x, y, width, height)
+            moved = origin !== target && veyra.placeFullscreenWindow(root, target, Qt.rect(0, 0, 0, 0))
+            if (origin === target || moved)
+                fullscreenPlacement = {origin: origin, target: target, rect: rect, moved: moved}
+        }
+        visibility = Window.FullScreen
+        fullRestorePending = false
+        if (moved) Qt.callLater(videoHost.syncRect)
+        veyra.logUi("ui-fullscreen", "enabled=" + fullscreen)
+    }
     function toggleFullscreen() {
+        if (fullRestorePending) return
         if (!fullscreen && veyra.fullscreenMemorySafe === false) {
             toast.show(qsTr("本次播放检测到全屏显存持续增长，请使用窗口播放；重新打开片源后可再次测试全屏。"), true)
             veyra.logUi("ui-fullscreen", "blocked after sustained video-memory growth")
             return
         }
         fullLocked = false
-        if (!fullscreen) {
-            fullRestoreMaximized = windowMaximized
-            fullTarget = true
-            visibility = Window.FullScreen
-        } else {
-            fullRestorePending = fullRestoreMaximized
-            fullTarget = false
-            visibility = Window.Windowed
-            if (fullRestoreMaximized) {
-                windowMaximized = false
-                applyWindowMaximized(true)
-            }
-            Qt.callLater(function() { root.fullRestorePending = false })
+        if (fullscreen) {
+            restoreFullscreenWindow(false)
+            return
         }
-        veyra.logUi("ui-fullscreen", "enabled=" + fullscreen)
+        fullRestoreMaximized = windowMaximized
+        fullRestoreVisibility = Window.Windowed
+        fullTarget = true
+        const preference = veyra.preferences.fullscreenDisplay || ""
+        const target = fullscreenDisplays.some(display => display.id === preference) ? preference : ""
+        const origin = target ? veyra.fullscreenDisplayId(root) : ""
+        if (target && origin !== target && windowMaximized) {
+            // Restore work-area maximize geometry before moving across displays.
+            fullRestorePending = true
+            applyWindowMaximized(false)
+            Qt.callLater(function() { root.enterFullscreenOnDisplay(origin, target) })
+        } else {
+            enterFullscreenOnDisplay(origin, target)
+        }
     }
 
     // G2.5 fullscreen controls. AppShell: any pointer movement shows the transport,
@@ -684,7 +719,7 @@ Window {
         hostRect: Qt.rect(videoHost.x, videoHost.y, videoHost.width, videoHost.height)
         onCancelled: {
             veyra.stopPlayback()
-            dialogs.open("screen")
+            dialogs.open("screen-viewing")
         }
     }
     Connections {
@@ -698,7 +733,7 @@ Window {
         z: 80
         visible: veyra.hasSource && videoHost.width > 0 && videoHost.height > 0
                  && (veyra.protectionDrawShape.length > 0 || veyra.exclusionOverlayVisible)
-        enabled: visible && !screenCrop.editing && !veyra.gameInputActive && dialogs.dialog === ""
+        enabled: visible && !screenCrop.editing && dialogs.dialog === ""
         preventStealing: true
         cursorShape: veyra.protectionDrawShape.length > 0 ? Qt.CrossCursor : pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
         property point start
@@ -748,7 +783,7 @@ Window {
     function overVideoCover(scenePoint) {
         const visit = item => {
             if (!item || !item.visible || item.opacity <= 0) return false
-            if (item.objectName === "videoCover" || item.videoCover === true) {
+            if (!item.passiveVideoCover && (item.objectName === "videoCover" || item.videoCover === true)) {
                 const q = item.mapFromItem(null, scenePoint.x, scenePoint.y)
                 if (q.x >= 0 && q.y >= 0 && q.x <= item.width && q.y <= item.height) return true
             }
@@ -761,7 +796,7 @@ Window {
         id: pictureTap
         // Scaled game input deliberately catches mouse events instead of
         // forwarding wrong coordinates; they must not control the player either.
-        enabled: !root.fullLocked && !screenCrop.editing && !veyra.gameInputActive
+        enabled: !root.fullLocked && !screenCrop.editing
         // Judged where the press landed: by the release the page may already have changed.
         property bool pressOnCover: false
         property bool pressOnPicture: false
@@ -778,8 +813,6 @@ Window {
             if (root.page !== "min" && root.page !== "pro" && root.page !== "node" && !root.fullscreen) return
             if (dialogs.dialog !== "" || !veyra.hasSource) return
             if (root.fullscreen && root.quickPanelShown && (proPage.overlayContains(p.x, p.y) || nodePage.overlayContains(p.x, p.y))) return
-            // 游戏模式: a click on the picture beside the panel returns to the game.
-            if (root.fullscreen && root.quickPanelShown && veyra.gameMode) { root.closeQuickPanel(); return }
             // Do not re-test geometry on release: a picture double click may
             // already have left fullscreen before this second tap restores play.
             root.contentItem.forceActiveFocus()
@@ -789,7 +822,7 @@ Window {
         }
     }
     TapHandler {
-        enabled: !root.fullLocked && !veyra.gameInputActive
+        enabled: !root.fullLocked
         property bool pressOnCover: false
         property bool pressOnPicture: false
         onPressedChanged: if (pressed) {
@@ -831,13 +864,139 @@ Window {
             veyra.moonlightCapture(true)
         }
     }
+    readonly property bool ps5InputLocked: !!veyra.ps5Input &&
+        (veyra.ps5Input.ps5Captured || veyra.ps5Input.xboxCaptured || veyra.ps5Input.previewing)
+    readonly property bool ps5KeyboardReady: !!veyra.ps5Input && veyra.ps5Input.ps5KeyboardEnabled &&
+        ((veyra.ps5.active === true && veyra.ps5.viewOnly !== true) ||
+         (veyra.ps5Control.state === "connected" && veyra.isCapture))
+    readonly property bool xboxMappingSource: veyra.sourceKind === "xbox" ||
+        (veyra.sourceKind === "capture" && veyra.xboxControl?.state === "connected")
+    readonly property bool xboxKeyboardReady: xboxMappingSource && veyra.ps5Input?.xboxKeyboardEnabled === true &&
+        (veyra.sourceKind === "xbox" ? veyra.xbox?.state?.stream?.state === "streaming" && veyra.xbox.state.gamepad !== false
+            : veyra.xboxControl?.state === "connected")
+    readonly property bool controllerEntryAvailable: !!veyra.ps5Input
+        && (veyra.ps5Control?.available === true || veyra.xboxControl?.available === true)
+        && ["ps5", "xbox", "capture"].indexOf(veyra.sourceKind) >= 0
+        && !root.ps5InputLocked && !veyra.moonlightCaptured && !root.onboardingActive
+    function controllerOptions() {
+        if (dialogs.dialog === "ps5") return {platform: "ps5", captureOnly: false}
+        if (dialogs.dialog === "xbox") return {platform: "xbox", captureOnly: dialogs.xboxHostPicker}
+        const xbox = veyra.sourceKind === "xbox" || veyra.xboxControl?.state === "connected"
+            || (veyra.xboxControl?.enabled === true && veyra.ps5Control?.enabled !== true)
+        return {platform: xbox ? "xbox" : "ps5",
+            captureOnly: veyra.sourceKind !== "ps5" && veyra.sourceKind !== "xbox"}
+    }
+    function toggleControllerPanel() { controllerPanel.toggle(root.controllerOptions()) }
+    onXboxMappingSourceChanged: if (dialogs.dialog === "" && !controllerPanel.opened)
+        veyra.ps5Input?.selectPlatform(xboxMappingSource)
+    readonly property bool consoleKeymapOnVideo: veyra.hasSource &&
+        (root.page === "min" || root.page === "pro" || root.page === "node") &&
+        (root.ps5KeyboardReady || root.xboxKeyboardReady || root.ps5InputLocked)
+    Binding {
+        target: veyra.ps5Input
+        property: "quickReferenceEnabled"
+        value: root.consoleKeymapOnVideo && !veyra.moonlightCaptured && dialogs.dialog === ""
+        when: !!veyra.ps5Input
+    }
+    Binding {
+        target: veyra.ps5Input
+        property: "quickReferenceOpen"
+        value: consoleKeymap.referenceOpen && !consoleKeymap.suppressed
+        when: !!veyra.ps5Input
+    }
+    TapHandler {
+        enabled: (root.ps5KeyboardReady || root.xboxKeyboardReady) && !root.ps5InputLocked && dialogs.dialog === ""
+        onTapped: eventPoint => {
+            if (root.page !== "min" && root.page !== "pro" && root.page !== "node") return
+            if (root.overVideoCover(eventPoint.scenePosition) || !root.pictureContains(eventPoint.scenePosition)) return
+            if (veyra.protectionDrawShape.length > 0 || veyra.exclusionOverlayVisible || screenCrop.editing) return
+            if (root.xboxKeyboardReady) veyra.xboxCaptureKeyboard()
+            else veyra.ps5CaptureKeyboard()
+        }
+    }
+    ConsoleKeymapOverlay {
+        id: consoleKeymap
+        anchors.fill: parent
+        anchors.rightMargin: root.controllerInset
+        z: 92
+        input: veyra.ps5Input
+        xbox: root.xboxMappingSource
+        active: root.consoleKeymapOnVideo
+        locked: root.ps5InputLocked
+        suppressed: dialogs.dialog !== "" || veyra.moonlightCaptured
+        onEditRequested: dialogs.openPs5Mapping(root.xboxMappingSource, "bindings", consoleKeymap.showDriving)
+    }
+    Connections {
+        target: veyra.ps5Input
+        function onApplicationHotkeyRequested(chord) {
+            if (chord === "Ctrl+Alt+M" && veyra.perfDiagnostics && veyra.perfDiagnostics.state === "recording") veyra.perfDiagnostics.mark()
+            if (chord === veyra.shortcuts.screenshot) veyra.takeScreenshot()
+            if (chord === veyra.shortcuts.record) veyra.toggleRecording("shortcut")
+            if (chord === veyra.shortcuts.replay) veyra.saveReplay("shortcut")
+            if (chord === veyra.shortcuts.fullscreenStats && root.fullscreen && dialogs.dialog === "" && !screenCrop.editing)
+                veyra.setPreference("fullscreenFrameStats", !veyra.preferences.fullscreenFrameStats)
+        }
+    }
+
     // Stream statistics on and off. While a PC stream has the keyboard, the capture filter sees the keys
     // first and toggles the same switch.
     Shortcut {
         sequence: "Ctrl+Alt+Shift+S"
-        enabled: (veyra.moonlight && veyra.moonlight.state.streaming === true) || (veyra.xbox && veyra.xbox.state.streaming === true)
+        enabled: veyra.ps5VideoActive || (veyra.moonlight && veyra.moonlight.state.streaming === true)
+                 || (veyra.xbox && veyra.xbox.state.streaming === true)
         onActivated: veyra.moonlightStatsVisible = !veyra.moonlightStatsVisible
     }
+    Shortcut {
+        sequence: "Ctrl+Alt+F1"
+        enabled: !!veyra.ps5Input && !root.ps5InputLocked && !veyra.moonlightCaptured
+        onActivated: root.toggleControllerPanel()
+    }
+
+    ControllerPanelWindow {
+        id: controllerPanel
+        owner: root
+        bridge: veyra
+        onCaptureSettingsRequested: dialogs.open("capture")
+        onCaptureFocusRequested: {
+            if (dialogs.dialog !== "") dialogs.close()
+            root.requestActivate()
+        }
+        onStreamStarted: {
+            if (dialogs.dialog === "ps5" || dialogs.dialog === "xbox") dialogs.close()
+            if (root.page === "home") root.goPage("min")
+            else if (root.page === "set") root.goPage("pro")
+        }
+        onStartKeyboardRequested: xbox => {
+            consoleCaptureStart.xbox = xbox
+            consoleCaptureStart.attempts = 0
+            consoleCaptureStart.restart()
+        }
+        onOpenedChanged: if (!opened && !root.ps5InputLocked)
+            veyra.ps5Input?.selectPlatform(root.xboxMappingSource)
+    }
+
+    // Windows hands focus back to the player after clicking a native tool
+    // window. The bridge still verifies foreground ownership before capture.
+    Timer {
+        id: consoleCaptureStart
+        interval: 20
+        repeat: true
+        property bool xbox: false
+        property int attempts: 0
+        onTriggered: {
+            if (!controllerPanel.opened || !controllerPanel.connected || controllerPanel.xbox !== xbox) {
+                stop()
+                return
+            }
+            const grabbed = xbox ? veyra.xboxCaptureKeyboard() : veyra.ps5CaptureKeyboard()
+            if (grabbed) stop()
+            else if (++attempts >= 10) {
+                stop()
+                toast.show(qsTr("点击画面开始键鼠控制"), false)
+            }
+        }
+    }
+
     StreamHud {
         id: streamHud
         x: 16
@@ -848,17 +1007,23 @@ Window {
         id: playlistWindow
         owner: root
         playlist: veyra.playlist
+        hasRecentFiles: veyra.recentFiles.length > 0
         onAddFiles: veyra.addPlaylistFilesDialog()
         onAddFolder: veyra.addPlaylistFolderDialog()
+        onClearRecentFiles: veyra.clearRecentFiles()
     }
     FullscreenBar {
         id: fullBar
         owner: root
+        rightInset: root.controllerInset
+        controllerPanelAvailable: root.controllerEntryAvailable
+        controllerPanelOpen: controllerPanel.opened
+        onRequestControllerPanel: Qt.callLater(root.toggleControllerPanel)
         // Windowed cinema: the pill straddles the picture edge (D1). It hides under
         // an open dialog, which lives in the main window below it.
         cinema: root.cinema && !root.fullscreen
         pillTop: (root.maximized ? root.height : root.pictureHeight) - 46
-        shown: !root.onboardingActive && veyra.hasSource && !screenCrop.editing && !root.pillHidden && !veyra.gameInputActive && (root.fullscreen ? root.fullControls && !root.fullLocked
+        shown: !root.ps5InputLocked && !veyra.moonlightCaptured && !root.onboardingActive && veyra.hasSource && !screenCrop.editing && !root.pillHidden && (root.fullscreen ? root.fullControls && !root.fullLocked
                                                    : root.cinema && root.shownPage === "min"
                                                      && root.leavingPage === "" && dialogs.dialog === ""
                                                      && root.visibility !== Window.Minimized)
@@ -888,10 +1053,18 @@ Window {
     // Subtitles keep clear of the control pill: fullscreen bar 24px margin + pill,
     // windowed cinema pill straddling the picture's bottom edge.
     Binding { target: veyra; property: "subtitleBottomInset"; value: fullBar.shown ? (root.fullscreen ? 84 : 56) : 0 }
+    readonly property bool playlistActionEnabled: !root.fullLocked && !root.onboardingActive
+        && !root.ps5InputLocked && !veyra.moonlightCaptured && !screenCrop.editing && dialogs.dialog === ""
+        && (!settingsPage.visible || settingsPage.capturingKey === "")
     // Rebindable (设置 → 快捷键); the hold-to-compare key is handled by the bridge's
     // application event filter because it needs the key release too.
     Shortcut { sequence: veyra.shortcuts.playPause; enabled: !screenCrop.editing; onActivated: veyra.togglePlayPause() }
     Shortcut { sequence: veyra.shortcuts.fullscreen; onActivated: root.toggleFullscreen() }
+    Shortcut {
+        sequence: veyra.shortcuts.fullscreenStats
+        enabled: root.fullscreen && dialogs.dialog === "" && !screenCrop.editing
+        onActivated: veyra.setPreference("fullscreenFrameStats", !veyra.preferences.fullscreenFrameStats)
+    }
     Shortcut { sequence: veyra.shortcuts.screenshot; onActivated: veyra.takeScreenshot() }
     Shortcut { sequence: veyra.shortcuts.record; autoRepeat: false; onActivated: veyra.toggleRecording("shortcut") } // a held key must not toggle at the repeat rate
     Shortcut { sequence: veyra.shortcuts.replay; autoRepeat: false; onActivated: veyra.saveReplay("shortcut") }
@@ -901,10 +1074,9 @@ Window {
         onActivated: root.goPage(root.page === "min" ? "pro" : "min")
     }
     Shortcut { sequences: ["F11", "Alt+Return", "Alt+Enter"]; onActivated: root.toggleFullscreen() }
-    // In 游戏模式 Esc closes the adjust panel and gives the input back to the game.
     Shortcut {
         sequence: "Esc"
-        enabled: root.fullscreen && !screenCrop.editing && !maskInput.moving && !dialogs.captureGuideOpen
+        enabled: root.fullscreen && !screenCrop.editing && !maskInput.moving && !dialogs.captureGuideOpen && dialogs.dialog !== "screen"
         onActivated: {
             // Visible editing operations own the first Escape. Hidden pages and
             // the hidden playlist must never compete with fullscreen's shortcut.
@@ -913,7 +1085,6 @@ Window {
             else if (root.quickPanelShown && root.page === "node" &&
                      (nodePage.wireFrom >= 0 || nodePage.marked.length > 0))
                 nodePage.clearSelection()
-            else if (veyra.gameMode && root.quickPanelShown) root.closeQuickPanel()
             else root.toggleFullscreen()
         }
     }
@@ -921,7 +1092,7 @@ Window {
     Shortcut {
         sequence: "Home"
         enabled: root.fullscreen && !root.fullLocked && dialogs.dialog === "" &&
-                 !veyra.gameMode && (root.page === "min" || root.page === "pro" || root.page === "node")
+                 (root.page === "min" || root.page === "pro" || root.page === "node")
         onActivated: root.toggleQuickPanel()
     }
     // 5 s steps (field request 2026-10-02).
@@ -932,6 +1103,13 @@ Window {
     Shortcut { sequence: "Ctrl+O"; onActivated: veyra.openFileDialog() }
     Shortcut { sequence: "Ctrl+U"; onActivated: veyra.openNetworkDialog() }
     Shortcut { sequence: "Ctrl+E"; onActivated: root.page = "exp" }
+    Shortcut {
+        objectName: "open-playlist-shortcut"
+        sequence: veyra.shortcuts.playlist
+        autoRepeat: false
+        enabled: root.playlistActionEnabled
+        onActivated: veyra.showPlaylist()
+    }
     Shortcut {
         sequence: veyra.shortcuts.lock
         enabled: root.fullscreen
@@ -972,6 +1150,7 @@ Window {
         z: 30
         property string message: ""
         property bool isError: false
+        property bool isWarning: false
         property bool on: false
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
@@ -982,26 +1161,94 @@ Window {
         width: Math.min(toastText.implicitWidth + 24 + 2, root.width - 48)
         height: toastText.implicitHeight + 14 + 2
         radius: 9
-        color: toast.isError ? "#2A1414" : "#132218"
+        color: toast.isError ? "#2A1414" : toast.isWarning ? "#302315" : "#132218"
         border.width: 1
-        border.color: toast.isError ? Qt.rgba(1, 0.365, 0.365, 0.4) : Qt.rgba(0.239, 0.863, 0.518, 0.35)
+        border.color: toast.isError ? Qt.rgba(1, 0.365, 0.365, 0.4)
+                     : toast.isWarning ? Theme.warn : Qt.rgba(0.239, 0.863, 0.518, 0.35)
         opacity: on ? 1 : 0
         visible: opacity > 0.01
         transform: Translate { id: toastShift; y: toast.on ? 0 : -8
             Behavior on y { NumberAnimation { duration: Theme.d(450); easing.bezierCurve: Theme.spring } } }
         Behavior on opacity { NumberAnimation { duration: Theme.d(200) } }
-        function show(m, bad) { toast.message = m; toast.isError = bad; toast.on = true; toastTimer.restart() }
-        Timer { id: toastTimer; interval: 2600; onTriggered: toast.on = false }
+        function show(message, error, warning = false) {
+            toast.message = message
+            toast.isError = error
+            toast.isWarning = warning
+            toast.on = true
+            toastTimer.restart()
+        }
+        Timer { id: toastTimer; interval: toast.isWarning ? 6500 : 2600; onTriggered: toast.on = false }
         Text {
             id: toastText
             anchors.centerIn: parent
             width: Math.min(implicitWidth, root.width - 72)
             text: toast.message
-            color: toast.isError ? "#FFC9C9" : "#BDF3D2"
+            color: toast.isError ? "#FFC9C9" : toast.isWarning ? "#FFE3B6" : "#BDF3D2"
             font.family: Theme.fontUi
             font.pixelSize: 12
             wrapMode: Text.WordWrap
             horizontalAlignment: Text.AlignHCenter
+        }
+    }
+
+    // 性能诊断 (设置 → 关于): the dialog, a timer pill over the picture while it
+    // records (also in fullscreen), and Ctrl+Alt+M to mark a stutter.
+    PerfDiagnosticsDialog { id: perfDialog }
+    Rectangle {
+        id: perfPill
+        objectName: "videoCover"
+        property real coverRadius: 9
+        readonly property var diag: veyra.perfDiagnostics
+        readonly property bool recording: diag && diag.state === "recording"
+        readonly property bool finished: diag && (diag.state === "analyzing" || diag.state === "done")
+        z: 31
+        visible: recording || finished
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.topMargin: 12
+        anchors.rightMargin: 16
+        width: perfPillRow.implicitWidth + 20
+        height: perfPillRow.implicitHeight + 12
+        radius: 9
+        color: "#1C1A26"
+        border.width: 1
+        border.color: recording ? Qt.rgba(1, 0.365, 0.42, 0.55) : Theme.stroke2
+        function clock(seconds) {
+            const s = Math.max(0, Math.floor(seconds))
+            return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0")
+        }
+        Row {
+            id: perfPillRow
+            anchors.centerIn: parent
+            spacing: 8
+            Rectangle { width: 8; height: 8; radius: 4; anchors.verticalCenter: parent.verticalCenter
+                        color: perfPill.recording ? "#FF5D6C" : "#3DDC84"; visible: perfPill.recording || perfPill.diag.state === "done" }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                color: "#ECEAF2"; font.family: Theme.fontUi; font.pixelSize: 12
+                text: !perfPill.diag ? ""
+                      : perfPill.recording ? qsTr("诊断记录中 %1 / %2 · Ctrl+Alt+M 标记").arg(perfPill.clock(perfPill.diag.elapsedSeconds)).arg(perfPill.clock(perfPill.diag.durationSeconds))
+                      : perfPill.diag.state === "analyzing" ? qsTr("诊断：正在分析…")
+                      : qsTr("诊断完成 · 查看结果")
+            }
+        }
+        MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: perfDialog.open()
+        }
+    }
+    Shortcut {
+        sequence: "Ctrl+Alt+M"
+        context: Qt.ApplicationShortcut
+        enabled: veyra.perfDiagnostics && veyra.perfDiagnostics.state === "recording"
+        onActivated: veyra.perfDiagnostics.mark()
+    }
+    Connections {
+        target: veyra.perfDiagnostics
+        function onMarked(number) { toast.show(qsTr("已标记 #%1").arg(number), false) }
+        function onFinished(ok) {
+            toast.show(ok ? qsTr("性能诊断完成，点右上角查看结果") : qsTr("性能诊断已结束，分析没有完成，原始数据已保存"), !ok, ok)
         }
     }
 
@@ -1025,7 +1272,14 @@ Window {
         target: veyra
         function onPlaylistRequested() { onboarding.close(); playlistWindow.open() }
         function onNotice(text, isError) { toast.show(text, isError) }
+        function onWarningNotice(text) { toast.show(text, false, true) }
         function onOverlayRestartSuggested(kind) { onboarding.close(); overlayRestart.kind = kind; overlayRestart.open() }
+        function onStartupFullscreenRequested() {
+            const picturePage = root.page === "pro" || root.page === "min" || root.page === "node"
+            if (picturePage && !root.fullscreen && root.visibility !== Window.Minimized &&
+                dialogs.dialog === "" && !root.onboardingActive && !overlayRestart.shown)
+                root.toggleFullscreen()
+        }
         function onNavigate(p) {
             onboarding.close()
             // A dialog key opens the dialog; anything else is a page.
@@ -1122,7 +1376,15 @@ Window {
         root.x = a.x + Math.round((a.width - root.width) / 2)
         root.y = a.y + Math.round((a.height - root.height) / 2)
     }
-    onClosing: if (!root.fullscreen && !root.maximized && !root.cinema) veyra.rememberWindowSize(root.width, root.height)
+    onClosing: function(event) {
+        if (veyra.updates.portable.installing) {
+            event.accepted = false
+            dialogs.open("update")
+            return
+        }
+        if (!root.fullscreen && !root.maximized && !root.cinema)
+            veyra.rememberWindowSize(root.width, root.height)
+    }
     // 日落 startup intro (DuskIntro.qml, 2026-11-15): on a plain start to the home page in the
     // dusk palette, unless 设置 → 外观 → 启动动画 is off, animations are reduced or a test
     // switch is set. Its clock starts with the first frame on screen; a page change (a file
@@ -1177,7 +1439,7 @@ Window {
         if (root.testAspect > 0) root.fitToFilm(root.testAspect)
         if (root.test.dialog !== undefined) dialogs.open(root.test.dialog)
         videoHost.syncRect()
-        // Startup music off by default (opt-in via settings introMusic === true).
+        // Independent of animation, palette, reduced motion and initial page. Never restart.
         if (root.musicOn && vyMusic.available && !veyra.hasSource && !veyra.openingSource) {
             vyMusic.prepare(veyra.volume)
             vyMusic.play()

@@ -1,6 +1,7 @@
 #include "veyra/source/RemotePlaySource.h"
 
 #include "veyra/Log.h"
+#include "veyra/media/FfmpegLog.h"
 #include "veyra/pipeline/ColorMetadata.h"
 
 #include <algorithm>
@@ -164,11 +165,25 @@ remoteplay::SessionInbox::Snapshot RemotePlaySource::sessionSnapshot() const
     return inbox_->snapshot();
 }
 
+void RemotePlaySource::submitPendingLoginPin(){
+    std::array<char,4> pin{};
+    const auto requestId=inbox_->takeLoginPin(pin);
+    if(!requestId)return;
+    const auto result=backend_.submitLoginPin({pin.data(),pin.size()});
+    for(auto& digit:pin)static_cast<volatile char&>(digit)=0;
+    if(!result.ok){
+        inbox_->loginPinSubmitFailed(requestId);
+        veyra::log::warn("remoteplay",std::format("{} code={}",result.operation,result.code));
+    }
+}
+
 bool RemotePlaySource::openDecoder(remoteplay::Codec codec, std::uint32_t width, std::uint32_t height)
 {
     if(decodeMode_==RemotePlayConnectDesc::DecodeMode::Hardware&&!decodeDevice_){
         veyra::log::error("remoteplay-decode","hardware requested without the engine D3D12 device");return false;
     }
+    // Surface FFmpeg/d3d12va warnings and errors (e.g. "No space for new Reference frame!").
+    media::ffmpeglog::installApp();
     if (codecContext_ != nullptr) {
         if (codecContext_->codec_id == (codec == remoteplay::Codec::H264 ? AV_CODEC_ID_H264 : AV_CODEC_ID_HEVC)
             && static_cast<std::uint32_t>(codecContext_->width) == width

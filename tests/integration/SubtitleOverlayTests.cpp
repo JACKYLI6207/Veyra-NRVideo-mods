@@ -55,6 +55,34 @@ int wmain(int argc,wchar_t** argv){
     view.fitToLines=true;updateSubtitleOverlay(overlay,{stable},view);const auto fitted=inkBands();
     check(fitted.size()==2&&fitted[0]<two[0],"explicit fit-to-lines still shrinks text");
     view.fitToLines=false;
+    stable.text.assign(280, L'H');
+    stable.maximumLines=1;
+    updateSubtitleOverlay(overlay,{stable},view);
+    const auto capped=inkBands();
+    check(capped.size()==1&&std::abs(capped[0]-one[0])<=1, "live long caption is clipped to one line at the same glyph size");
+    stable.maximumLines=2;
+    updateSubtitleOverlay(overlay,{stable},view);
+    check(inkBands().size()==2, "live line limit changes the measured raster");
+    SubtitleLine live;
+    live.text=L"HHHH";
+    live.scaleOverride=2.0;
+    live.shadowOffset=0.0;
+    live.style.primary=0xff32dafa;
+    live.maximumLines=1;
+    updateSubtitleOverlay(overlay,{live},view);
+    const auto large=inkBands();
+    check(large.size()==1 && large.front()>one.front(), "live font-size override changes native glyph size");
+    check(std::ranges::find(pixels,0xff32daFAul)!=pixels.end(), "custom live colour reaches native glyphs");
+    const auto withoutShadow=pixels;
+    const int beforeShadow=updates;
+    live.shadowOffset=6.0;
+    updateSubtitleOverlay(overlay,{live},view);
+    check(updates==beforeShadow+1 && std::ranges::any_of(pixels,[](auto px){
+        return (px & 0xffffffu)==0 && (px >> 24)>80;
+    }), "live shadow changes the overlay with unchanged subtitle text");
+    live.shadowOffset=0.0;
+    updateSubtitleOverlay(overlay,{live},view);
+    check(pixels==withoutShadow,"zero shadow returns to the same native raster");
     RECT rect{0,0,640,480};
     const auto original=signatureOf({red},view,rect);
     auto changes=[&](auto change){auto copy=red;change(copy.style);check(signatureOf({copy},view,rect)!=original,"style mutation invalidates cache");};
@@ -90,6 +118,30 @@ int wmain(int argc,wchar_t** argv){
             updateSubtitleOverlay(overlay,{image},view);
             check(imageWidth==960&&imageHeight==540&&(pixel(84,459)>>24)==255&&(pixel(684,84)>>24)==255,"resize/fullscreen aspect maps both authored rectangles");
         }
+    }
+    SetWindowPos(overlay,nullptr,0,0,640,480,SWP_NOACTIVATE|SWP_NOZORDER);
+    view=SubtitleView{};
+    red.liveCaption=green.liveCaption=true;
+    red.style.alignment=green.style.alignment=2;
+    red.style.primary=0xffff0000;green.style.primary=0xff00ff00;
+    const auto captionBounds=[&](bool wantRed){
+        RECT result{imageWidth,imageHeight,0,0};
+        for(int y=0;y<imageHeight;++y)for(int x=0;x<imageWidth;++x){
+            const auto pixel=pixels[size_t(y)*imageWidth+x];
+            int r=(pixel>>16)&255,g=(pixel>>8)&255;
+            if(wantRed?(r>40&&r>2*g):(g>40&&g>2*r)){
+                result.left=std::min<LONG>(result.left,x);result.right=std::max<LONG>(result.right,x);
+                result.top=std::min<LONG>(result.top,y);result.bottom=std::max<LONG>(result.bottom,y);
+            }
+        }
+        return result;
+    };
+    for(double position:{0.,1.}){
+        view.liveX=view.liveY=position;
+        updateSubtitleOverlay(overlay,{red,green},view);
+        auto first=captionBounds(true),second=captionBounds(false);
+        check(first.bottom>first.top&&second.bottom>second.top&&first.bottom<second.top,"custom bilingual captions stay visible in order");
+        check(position==0?(first.left<40&&first.top<40):(second.right>600&&second.bottom>440),"both custom coordinates reach the selected screen corner");
     }
     DestroyWindow(overlay);DestroyWindow(parent);Gdiplus::GdiplusShutdown(token);
     return failures?1:0;

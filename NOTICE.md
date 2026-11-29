@@ -7,7 +7,7 @@ This repository is a **modified fork / derivative** of:
 - **Project:** Veyra (Veyra-NRVideo)
 - **Upstream:** https://github.com/Likely7/Veyra-NRVideo
 - **Upstream licence (original Veyra code):** GNU General Public License v3.0 (`LICENSE`)
-- **Base corresponding source:** Veyra **2.2.0** application source
+- **Base corresponding source:** Veyra **2.2.2** application source
 
 Original authors and contributors retain copyright on upstream code.
 This fork does **not** claim ownership of the original Veyra project.
@@ -17,7 +17,7 @@ This fork does **not** claim ownership of the original Veyra project.
 - **Maintainer (modifications):** JACKYLI6207
 - **Repository:** https://github.com/JACKYLI6207/Veyra-NRVideo-mods
 - **Licence for combined work:** GPL-3.0 (same as upstream). Modifications are released under GPL-3.0.
-- **Release tag (this packaging):** `v2.2.0-mods.1`
+- **Release tag (this packaging):** `v2.2.2-mods.1`
 
 ### Changes in this fork (summary)
 

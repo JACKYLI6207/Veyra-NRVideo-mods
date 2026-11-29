@@ -1,8 +1,8 @@
-# Veyra 修改版（非官方）
+﻿# Veyra 修改版（非官方）
 
 本倉庫是 [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo) 的**非官方修改版**，以 **GPL-3.0** 授權再發布。
 
-目前打包基準：**上游 Veyra 2.2.0** · 標籤 **`v2.2.0-mods.1`**
+目前打包基準：**上游 Veyra 2.2.2** · 標籤 **`v2.2.2-mods.1`**
 
 請先閱讀：
 
@@ -27,7 +27,7 @@
 
 ## 編譯
 
-請參考上游文件（如 `docs/BUILD_2.2.0.md`、`docs/DEVELOPMENT.md`），並自行準備 Qt 6.8.3、FFmpeg、OpenSSL、NVIDIA／Intel／AMD SDK 等依賴。`third_party_local/README.md` 說明本倉庫刻意未收錄的 SDK 目錄。
+請參考上游文件（如 `docs/BUILD_2.2.1.md`、`docs/DEVELOPMENT.md`），並自行準備 Qt 6.8.3、FFmpeg、OpenSSL、NVIDIA／Intel／AMD SDK 等依賴。`third_party_local/README.md` 說明本倉庫刻意未收錄的 SDK 目錄。
 
 ## 聲明
 

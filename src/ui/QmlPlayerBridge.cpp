@@ -60,8 +60,15 @@ namespace {bool prepareStartupPreset(const engine::PresetEntry& entry, engine::C
 QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesystem::path dataDirectory,
                                 QObject* parent)
     : QObject(parent), impl_(std::make_unique<Impl>(engine, std::move(dataDirectory))) {
+    if (auto* app = qobject_cast<QGuiApplication*>(QCoreApplication::instance())) {
+        connect(app, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+            if (state == Qt::ApplicationActive) emit launchAtLoginChanged();
+        });
+    }
     liveTranslation_ = new LiveTranslation(QString::fromStdWString(impl_->dataDir.wstring()), this);
     connect(this,&QmlPlayerBridge::mediaOpenRequested,this,[this]{
+        flushHdrMemory();
+        impl_->hdrTitleApplied.clear();
         liveTranslation_->setPlayback(impl_->snapshot.sessionId, false, true);
         endExclusionMove(false);impl_->exclusionSelected=-1;beginProtectionDraw(QString{});
         emit protectionChanged();
@@ -73,6 +80,7 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
     auto* checker = new UpdateChecker(version(), this);
     updates_ = checker;
     connect(checker, &UpdateChecker::notice, this, &QmlPlayerBridge::notice);
+    createPerfDiagnostics();
     impl_->playlist = new PlaylistModel(utf8Of((impl_->dataDir / L"playlist.v1.json").wstring()), this);
     connect(impl_->playlist, &PlaylistModel::playRequested, this, [this](const QString& path) {
         openPath(path);
@@ -86,6 +94,12 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
     // The compute GPU decides which effects exist, so it is settled before
     // anything below samples the capabilities or restores the saved chain.
     impl_->loadPrefs();
+#if defined(VEYRA_ENABLE_REMOTEPLAY) || defined(VEYRA_ENABLE_MOONLIGHT) || defined(VEYRA_ENABLE_XBOX)
+    impl_->streamInput = std::make_unique<ui::StreamInputCapture>(engine,
+        QString::fromStdWString((impl_->dataDir / L"ps5-keyboard-map.v1.json").wstring()),
+        [this] { return ps5InputTarget(); }, [this] { return xboxInputTarget(); });
+    connect(this, &QmlPlayerBridge::mediaOpenRequested, this, [this] { impl_->streamInput->releasePs5(); });
+#endif
     impl_->engine.setCaptureAudioMonitoring(impl_->prefBool("captureAudioMonitor",true));
     // Keep main's established key; also read the PR's key for users of its build.
     // Missing/invalid settings stay at unity, never an automatic boost.
@@ -95,11 +109,19 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
     const bool mute=impl_->prefBool("audioMuted",false);
     impl_->engine.setVolume(gain,mute);impl_->snapshot.volume=gain;impl_->snapshot.muted=mute;
     veyra::log::info("ui-prefs",std::format("volume restored={:.3f} muted={}",gain,mute));
-    applyGameHotkeys();
+    logShortcuts();
     syncReplay();
-    impl_->enumerateGpuAdapters();
-    impl_->resolveGpuMonitor();
-    impl_->applyComputeGpu();
+    {
+        const auto gpuStart = std::chrono::steady_clock::now();
+        veyra::log::info("startup", "stage=gpu-enum-start");
+        veyra::Logger::instance().flush();
+        impl_->enumerateGpuAdapters();
+        impl_->resolveGpuMonitor();
+        impl_->applyComputeGpu();
+        const double gpuMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - gpuStart).count();
+        veyra::log::info("startup", std::format("stage=gpu-enum-ready adapters={} elapsedMs={:.1f}", impl_->gpuAdapters.size(), gpuMs));
+        veyra::Logger::instance().flush();
+    }
     connect(this,&QmlPlayerBridge::snapshotChanged,this,
         [this,ceiling=fgMaxMultiplier(),text=fgProviderText()]() mutable {
             const auto nextCeiling=fgMaxMultiplier();const auto nextText=fgProviderText();
@@ -123,47 +145,14 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
     updateLiveCompanionCompat();
     applyPreference(QStringLiteral("prewarmEnhancement"));
     impl_->engine.setFullscreenMemoryProtection(impl_->prefBool("fullscreenMemoryProtection",false));
+    applyPreference(QStringLiteral("fullscreenFrameStats"));
+#ifdef VEYRA_ENABLE_REMOTEPLAY
+    impl_->engine.setRemotePlayTouchpadPressOnly(impl_->prefBool("ps5TouchpadPressOnly",false));
+#endif
     connect(&impl_->exportQueue,&QmlExportQueueModel::changed,this,&QmlPlayerBridge::exportChanged);
     if (qApp) qApp->installEventFilter(this);
-    // 游戏模式. The native filter also keeps windows shown during a monitor capture
-    // out of that capture, so it is installed for every run.
-    if (qApp) qApp->installNativeEventFilter(&impl_->game);
-    impl_->displayChangeFilter.changed = &impl_->displayChanged;
-    if (qApp) qApp->installNativeEventFilter(&impl_->displayChangeFilter);
-    impl_->game.onEvent = [this](ui::GamePassthrough::Event event) {
-        using E = ui::GamePassthrough::Event;
-        switch (event) {
-        case E::PanelHotkey: emit gameHotkey(0); break;
-        case E::ExitHotkey:
-        case E::ExitUnavailable:
-            // Restore input before QML processes its fullscreen notification.
-            impl_->gameRefused = true;
-            impl_->gameInputShown = impl_->passthroughShown = false;
-            emit gameModeChanged();
-            impl_->game.apply(ui::GamePassthrough::Mode::Off);
-            if (event == E::ExitHotkey) emit gameHotkey(1);
-            else emit notice(tr("游戏模式键盘监听不可用，已退出鼠标穿透；请退出全屏后重试"), true);
-            break;
-        case E::HangReleased:
-            // Publish Off before the foreground goes back to Veyra; stay out of
-            // click-through until fullscreen is left.
-            impl_->gameRefused = true;
-            impl_->gameInputShown = impl_->passthroughShown = false;
-            emit gameModeChanged();
-            impl_->game.apply(ui::GamePassthrough::Mode::Off);
-            emit gameModeStopped(tr("界面卡住超过 3 秒，已退出游戏模式")); break;
-        // The game has the keyboard in game mode; the hook hands these over.
-        case E::ScreenshotHotkey: takeScreenshot(); break;
-        case E::RecordHotkey: toggleRecording(QStringLiteral("game-hotkey")); break;
-        case E::ReplayHotkey: saveReplay(QStringLiteral("game-hotkey")); break;
-        }
-    };
-    auto* gameBeat = new QTimer(this);
-    connect(gameBeat, &QTimer::timeout, this, [this] {
-        impl_->game.heartbeat();
-        updateGameGeometry();
-    });
-    gameBeat->start(250);
+    impl_->displayEventFilter.changed = &impl_->displayChanged;
+    if (qApp) qApp->installNativeEventFilter(&impl_->displayEventFilter);
 #ifdef VEYRA_ENABLE_MOONLIGHT
     setupMoonlight();
 #endif
@@ -208,6 +197,7 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
         auto settings = impl_->facade.pendingSettings();
         const auto& configuration = restored.configurations[size_t(restored.active)];
         configuration.apply(settings);
+        if (restored.originalHalfRate) settings.content = engine::ContentRate::Capture60To30Original;
         const auto previous = impl_->facade.pendingSettings();
         if (settings.validate().empty() && impl_->facade.applySettings(settings,engine::runtimeOrder(configuration.chain))) {
             impl_->session = restored;
@@ -262,6 +252,7 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
                                                     engine::runtimeOrder(candidate.configurations[size_t(candidate.active)].chain))) {
                 error = tr("引擎未接受默认预设，已保留恢复会话");
             } else {
+                candidate.originalHalfRate = settings.content == engine::ContentRate::Capture60To30Original;
                 impl_->session = candidate;
                 impl_->restoreConfiguration(candidate.configurations[size_t(candidate.active)]);
                 impl_->revalidate();
@@ -316,13 +307,32 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
             const bool on = p.value(QStringLiteral("pacingRepair")).toBool();
             if (s.pacingRepair != on) { s.pacingRepair = on; changed = true; }
         }
+        if (p.contains(QStringLiteral("hudAllEffects"))) {
+            const bool on = p.value(QStringLiteral("hudAllEffects")).toBool();
+            if (s.hudAllEffects != on) { s.hudAllEffects = on; changed = true; }
+        }
         if (p.contains(QStringLiteral("hudLock"))) {
             const bool on = p.value(QStringLiteral("hudLock")).toBool();
             if (s.hudLock != on) { s.hudLock = on; changed = true; }
         }
+        if(p.contains(QStringLiteral("hudProtect"))){
+            const int mode=p.value(QStringLiteral("hudProtect"),-1).toInt();
+            if(mode>=0&&mode<=int(engine::HudProtectMode::Regions)&&int(s.hudProtect)!=mode){
+                s.hudProtect=engine::HudProtectMode(mode);
+                changed=true;
+            }
+        }
+        if (p.contains(QStringLiteral("subtitleHold"))) {
+            const bool on=p.value(QStringLiteral("subtitleHold")).toBool();
+            if(s.subtitleHold!=on){s.subtitleHold=on;changed=true;}
+        }
+        if (p.contains(QStringLiteral("dynamicHud"))) {
+            const bool on = p.value(QStringLiteral("dynamicHud")).toBool();
+            if (s.dynamicHud != on) { s.dynamicHud = on; changed = true; }
+        }
         if (!defaultFlowApplied && p.contains(QStringLiteral("contentRate"))) {
             const int rate = p.value(QStringLiteral("contentRate")).toInt();
-            if(rate>=0&&rate<=int(engine::ContentRate::Capture60To30)){
+            if(engine::validContentRate(static_cast<engine::ContentRate>(rate))){
                 const auto mode=engine::currentContentRate(static_cast<engine::ContentRate>(rate));
                 if(s.content!=mode){s.content=mode;changed=true;}
                 if(rate!=int(mode)){
@@ -374,7 +384,9 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
             pr.variableRefresh = saved.value(QStringLiteral("vrr")).toBool();
         }
         if (pr.valid()) impl_->engine.requestPresentation(pr);
-        impl_->aspectMode = std::clamp(impl_->prefs.value(QStringLiteral("aspect")).toInt(), 0, 6);
+        impl_->aspectMode = std::clamp(impl_->prefs.value(QStringLiteral("aspect")).toInt(), 0, engine::PreviewView::kAdaptiveWideMode);
+        impl_->adaptivePreservation = std::clamp(impl_->prefInt("adaptivePreservation", 87), 0, 100);
+        impl_->adaptiveZoom = std::clamp(impl_->prefInt("adaptiveZoom", 0), 0, 15);
     }
     impl_->sessionSaveTimer = new QTimer(this);
     impl_->sessionSaveTimer->setSingleShot(true);
@@ -392,11 +404,10 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
     impl_->hdrMemorySaveTimer=new QTimer(this);
     impl_->hdrMemorySaveTimer->setSingleShot(true);impl_->hdrMemorySaveTimer->setInterval(400);
     connect(impl_->hdrMemorySaveTimer,&QTimer::timeout,this,[this]{flushHdrMemory();});
-    impl_->volumeSaveTimer=new QTimer(this);
-    impl_->volumeSaveTimer->setSingleShot(true);impl_->volumeSaveTimer->setInterval(500);
-    connect(impl_->volumeSaveTimer,&QTimer::timeout,this,[this]{
-        if(impl_->savePrefs())veyra::log::info("ui-prefs",std::format("volume={:.3f} saved",impl_->prefs.value(QStringLiteral("volume")).toDouble()));
-        else veyra::log::warn("ui-prefs","volume not saved");
+    impl_->prefsSaveTimer=new QTimer(this);
+    impl_->prefsSaveTimer->setSingleShot(true);impl_->prefsSaveTimer->setInterval(500);
+    connect(impl_->prefsSaveTimer,&QTimer::timeout,this,[this]{
+        if(!impl_->savePrefs())veyra::log::warn("ui-prefs","pending preferences not saved");
     });
     impl_->timer = new QTimer(this);
     connect(impl_->timer, &QTimer::timeout, this, [this] {
@@ -404,13 +415,23 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
         const uint64_t before = impl_->publishedRevision;
         const bool wasRunning = impl_->snapshot.running;
         const bool wasImage = impl_->snapshot.image;
+        const bool wasXeSSSrRestricted=wasRunning&&(wasImage||impl_->snapshot.capture);
         const bool wasFailed = impl_->snapshot.failed;
         const bool wasEngineHung = impl_->snapshot.status == engine::kEngineHangStatus;
+        const bool wasCaptureDriverWaiting = impl_->snapshot.captureDriverWaitMs != 0;
         const bool wasFullscreenUnsafe = impl_->snapshot.vramFullscreenUnsafe;
         const auto wasTransport = impl_->snapshot.transport;
         const uint64_t wasSession = impl_->snapshot.sessionId;
         const auto oldSourceAspect=sourceAspect();
-        if(impl_->poll()){emit settingsChanged();emitChainChanged();}
+        bool enterStartupFullscreen = false;
+        const bool settingsRolledBack = impl_->poll(enterStartupFullscreen);
+        if (enterStartupFullscreen && impl_->prefBool("autoResume", false) && impl_->prefBool("startFullscreen", false)) {
+            veyra::log::info("ui-startup", std::format("fullscreen requested after first presentation session={}", impl_->snapshot.sessionId));
+            emit startupFullscreenRequested();
+        }
+        if (settingsRolledBack) { emit settingsChanged(); emitChainChanged(); }
+        if(wasXeSSSrRestricted!=(impl_->snapshot.running&&(impl_->snapshot.image||impl_->snapshot.capture)))
+            emit effectCapabilitiesChanged();
         if(wasSession!=impl_->snapshot.sessionId||oldSourceAspect!=sourceAspect())emit compareChanged();
         // Live recording state: the recorder owns the files, this side shows them.
         {
@@ -466,6 +487,14 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
             else emit notice(tr("显存在设置未变时增加了 %1 GB，正在尝试回收；回收结果见诊断日志。原因尚未确认。")
                                  .arg(impl_->snapshot.vramRunawayMiB / 1024.0, 0, 'f', 1), true);
         }
+        const auto& displayed = impl_->snapshot;
+        if (displayed.running && !displayed.image && displayed.tearingHint != engine::TearingHint::None
+            && displayed.sessionId != impl_->tearingNoticeSession) {
+            impl_->tearingNoticeSession = displayed.sessionId;
+            emit warningNotice(displayed.tearingHint == engine::TearingHint::Nvidia
+                ? tr("检测到可能导致画面撕裂的送显时序。如果看到了撕裂，请在 NVIDIA 控制面板的程序设置中，将 veyra_qml_ui.exe 的垂直同步设为“使用 3D 应用程序设置”。")
+                : tr("检测到可能导致画面撕裂的送显时序。如果看到了撕裂，请检查显卡驱动中的垂直同步设置。"));
+        }
         updateMaskOverlay();
         tickSubtitles();
         tickImageBatch();
@@ -510,6 +539,11 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
         // up what it opened about twice a second.
         if (++impl_->audioPollTicks >= 30) {
             impl_->audioPollTicks = 0;
+            const auto hdmi = impl_->engine.hdmiBitstream().state();
+            if (impl_->hdmiState != hdmi) {
+                impl_->hdmiState = hdmi;
+                emit audioDevicesChanged();
+            }
             const auto active = sink::activeRenderEndpoint();
             if (active.valid != impl_->audioActive.valid || active.id != impl_->audioActive.id ||
                 active.fallback != impl_->audioActive.fallback || active.channels != impl_->audioActive.channels ||
@@ -535,7 +569,8 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
             // frame carried its dynamic metadata, so announcing there would say
             // "SDR" for an HDR Vivid or HDR10+ stream.
             if (s.transport == engine::TransportState::Playing && !s.image && !s.failed &&
-                s.frames > 0 && impl_->formatBadgeSession != s.sessionId)
+                s.frames > 0 && !s.sourceHdrLabel.empty() &&
+                (impl_->formatBadgeSession != s.sessionId || impl_->formatBadgeLabel != s.sourceHdrLabel))
                 showFormatBadge(s);
             if (had && !wasFailed && s.failed && !s.capture && !s.remotePlay &&
                 impl_->prefString("decode") == QLatin1String("hardware"))
@@ -564,6 +599,7 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
                 if (!reconnect && impl_->currentPage == QLatin1String("min")) emit navigate(QStringLiteral("home"));
             }
             // Engine watchdog (field logs(15)): a frozen picture says why, once.
+            if (had && !wasCaptureDriverWaiting && s.captureDriverWaitMs) emit notice(statusText(), true);
             if (had && !wasEngineHung && s.status == engine::kEngineHangStatus) emit notice(uiText(s.status), true);
             // Network sources (#48): a recovered connection and now-and-then loss summaries.
             if (s.sessionId != impl_->netNoticeSession) {
@@ -587,8 +623,6 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
                     impl_->netLossNoticeAt = now;
                 }
             }
-            // 「自动」倍率：每个会话进入播放后决定一次（见 applyFgAutoMultiplier）。
-            maybeApplyFgAutoMultiplier();
             emit snapshotChanged();
         }
         // The reconnect waits for the failed session's teardown (the GPU reset can hold it for
@@ -613,7 +647,6 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
         // snapshot is not part of the player snapshot.
         if (impl_->exportQueue.queue().needsTick()) pollExport();
         tickPlaylist();
-        updateGameMode();
     });
     impl_->timer->start(16);
     startGpuSampler();
@@ -735,13 +768,17 @@ QmlPlayerBridge::QmlPlayerBridge(engine::EngineController& engine, std::filesyst
 QObject* QmlPlayerBridge::liveTranslation() const { return liveTranslation_; }
 
 QmlPlayerBridge::~QmlPlayerBridge() {
+#if defined(VEYRA_ENABLE_REMOTEPLAY) || defined(VEYRA_ENABLE_MOONLIGHT)
+    impl_->streamInput->releasePs5();
+    impl_->streamInput->capture(false);
+#endif
     // Before anything is torn down: this reads the playback position.
     // The overlay is a child window: it has to go before the video window does.
     flushHdrMemory();
     if (qApp) qApp->removeEventFilter(this);
-    if (qApp) qApp->removeNativeEventFilter(&impl_->displayChangeFilter);
-    // rememberPosition(true) writes every preference, a pending volume included.
-    if (impl_->volumeSaveTimer) impl_->volumeSaveTimer->stop();
+    if (qApp) qApp->removeNativeEventFilter(&impl_->displayEventFilter);
+    // rememberPosition(true) writes every preference, including any pending interactive changes.
+    if (impl_->prefsSaveTimer) impl_->prefsSaveTimer->stop();
     rememberPosition(true);
     if (impl_->sessionSaveTimer) impl_->sessionSaveTimer->stop();
     if (!impl_->persistSession())

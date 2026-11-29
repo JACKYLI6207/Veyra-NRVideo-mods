@@ -16,6 +16,40 @@ Item {
     SignalSpy { id: swSpy; target: sw; signalName: "toggled" }
 
     Component {
+        id: statusLightFixture
+        ProStatusLight { x: 900; y: 100; width: 205 }
+    }
+    TestCase {
+        name: "StatusLight"
+        when: windowShown
+        function cleanup() {
+            veyra.runStatusLevel = "idle"
+            veyra.runStatus = ""
+            veyra.runStatusDetail = ""
+            veyra.runStatusAction = ""
+            veyra.runStatusHint = ""
+        }
+        function test_narrowWarningKeepsActionAndWrappedHint() {
+            const light = createTemporaryObject(statusLightFixture, root)
+            verify(light !== null)
+            const label = findChild(light, "run-status")
+            const tip = findChild(light, "run-status-tooltip")
+            verify(label && tip)
+            veyra.runStatusLevel = "warn"
+            veyra.runStatus = "Недостаточная частота кадров на входе"
+            veyra.runStatusAction = "Проверьте подключение карты захвата"
+            veyra.runStatusDetail = "Без генерации кадров · 60,00 кадр/с · Целевая частота 60,0 кадр/с"
+            veyra.runStatusHint = "Подключите USB-карту захвата напрямую к порту USB 3.0 или быстрее на задней панели материнской платы, без хаба и удлинителя."
+            tryCompare(label, "text", veyra.runStatus + " · " + veyra.runStatusAction)
+            tryVerify(() => !label.truncated && label.lineCount > 1 && label.contentWidth <= label.width + 1)
+            mouseMove(label, label.width / 2, label.height / 2)
+            tryCompare(tip, "opened", true)
+            verify(tip.text.endsWith(veyra.runStatusHint))
+            verify(tip.contentItem.lineCount > 1 && tip.contentItem.contentWidth <= tip.contentItem.width + 1)
+        }
+    }
+
+    Component {
         id: liveTranslationFixture
         Item {
             id: translationHost
@@ -173,6 +207,30 @@ Item {
             verify(dialog.width <= host.width && dialog.height <= host.height)
             verify(dialog.bodyViewport.contentHeight > dialog.bodyViewport.height)
             compare(power.checked, false)
+            const threads = findChild(dialog, "live-translation-recognition-threads")
+            verify(threads !== null)
+            const install = findChild(dialog, "live-translation-recognition-install")
+            const manual = findChild(dialog, "live-translation-recognition-install-toggle")
+            const open = findChild(dialog, "live-translation-recognition-install-open")
+            compare(install.hint, "")
+            compare(open.visible, false)
+            manual.clicked()
+            tryCompare(open, "visible", true)
+            verify(install.hint.includes(dialog.translation.recognitionDirectory))
+            verify(install.hint.includes("parakeet-tdt-0.6b-v2-int8"))
+            dialog.translation.recognitionModel = 1
+            tryVerify(() => install.hint.includes("whisper-large-v3-turbo-int8"))
+            open.clicked()
+            compare(dialog.translation.recognitionOpenCount, 1)
+            dialog.translation.recognitionModel = 0
+            manual.clicked()
+            tryCompare(install, "hint", "")
+            dialog.translation.recognitionThreads = 4
+            tryCompare(threads, "hint", "实际使用 3 个线程")
+            dialog.translation.recognitionEffectiveThreads = 4
+            tryCompare(threads, "hint", "")
+            dialog.translation.recognitionThreads = 0
+            dialog.translation.recognitionEffectiveThreads = 3
             download.clicked()
             compare(dialog.translation.downloading, true)
             download.clicked()
@@ -181,6 +239,21 @@ Item {
             dialog.translation.provider = 1
             tryCompare(api, "visible", true)
             tryCompare(download, "visible", false)
+            // On-screen text (capture card / PS5 subtitles): the region choice shows,
+            // and the custom region's sliders only for the custom choice.
+            const source = findChild(dialog, "live-translation-source")
+            const region = findChild(dialog, "live-translation-region")
+            const left = findChild(dialog, "live-translation-region-left")
+            verify(source !== null && region !== null && left !== null)
+            compare(region.visible, false)
+            dialog.translation.recognitionSource = 2
+            tryCompare(region, "visible", true)
+            compare(left.visible, false)
+            dialog.translation.screenRegion = 4
+            tryCompare(left, "visible", true)
+            dialog.translation.screenRegion = 0
+            dialog.translation.recognitionSource = 1
+            tryCompare(region, "visible", false)
             dialog.translation.supported = false
             tryCompare(power, "enabled", false)
             dialog.translation.provider = 0

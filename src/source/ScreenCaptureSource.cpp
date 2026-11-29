@@ -557,6 +557,8 @@ SourceReadStatus ScreenCaptureSource::read(pipeline::FramePacket& packet,const A
         const auto& o=p.options;unsigned w=std::min(td.Width,unsigned(p.poolSize.Width)),h=std::min(td.Height,unsigned(p.poolSize.Height));
         if(w<=o.left+o.right||h<=o.top+o.bottom){p.message=L"窗口小于裁剪范围，等待尺寸恢复";p.wasWaiting=true;return SourceReadStatus::Waiting;}
         w-=o.left+o.right;h-=o.top+o.bottom;
+        // Accumulate deadlines for fixed/monitor follow. Window follow drops WGC
+        // duplicates via center-patch fingerprint instead of the monitor grid.
         if(p.followWindow()){
             if(pts<=p.lastPts){++p.metrics.dropped;return SourceReadStatus::Waiting;}
             if(!p.windowContentChanged(texture.Get(),o.left,o.top,w,h,pts)){++p.metrics.dropped;return SourceReadStatus::Waiting;}

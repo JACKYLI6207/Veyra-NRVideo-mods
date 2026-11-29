@@ -1,8 +1,10 @@
 #pragma once
+#include "veyra/engine/PresentTearingDetector.h"
 #include <windows.h>
 #include <atomic>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <condition_variable>
 #include <functional>
@@ -15,12 +17,14 @@
 #include "veyra/engine/PreviewView.h"
 #include "veyra/engine/EngineWatchdog.h"
 #include "veyra/sink/CaptureAudioSession.h"
+#include "veyra/sink/HdmiBitstreamOutput.h"
 #include "veyra/remoteplay/SessionInbox.h"
 #ifdef VEYRA_ENABLE_MOONLIGHT
 #include "veyra/source/MoonlightSessionSource.h"
 #endif
 #ifdef VEYRA_ENABLE_XBOX
 #include "veyra/source/XboxSessionSource.h"
+#include "veyra/engine/XboxControllerSession.h"
 #endif
 #include "veyra/media/AudioTrack.h"
 #include "veyra/media/NetworkSettings.h"
@@ -28,18 +32,17 @@
 #include "veyra/engine/ExportOptions.h"
 #include "veyra/engine/LiveRecorder.h"
 #include "veyra/engine/VirtualCamera.h"
+#include "veyra/engine/ScreenTextCapture.h"
+#include "veyra/engine/ConsoleAimReadback.h"
 #include "veyra/engine/DisplayStateService.h"
 namespace veyra::source { struct RemotePlayConnectDesc; class RemotePlaySessionSource; struct MoonlightConnectDesc; class MoonlightSessionSource; struct XboxConnectDesc; class XboxSessionSource; }
-namespace veyra::remoteplay { struct ControllerState;struct ControllerFeedback; }
+namespace veyra::remoteplay { struct ControllerState;struct ControllerFeedback;class MappedController; }
 namespace veyra::sink { struct RgbaImage; }
 namespace veyra::gfx { class D3D12DeviceContext; class CommandSlotRing; }
 namespace veyra::engine {
 class FrameFlowWindow;
 struct PreviewGpuSession;
 struct PlayerOptions { bool nr=false,sr=false,fg=false,realtime=true; uint32_t fgMultiplier=2; EnhancementSettings settings;
-    // 「自动」抑制态由 settings.fgAutoMultiplier + 源帧率/输出上限在 EngineController
-    // 的每帧循环里判定（previewFgMultiplier=1），不在这里另存状态：PlayerOptions 会在
-    // 每次 applySettings 之后由 from() 重建，放在这里的字段会丢。
     std::optional<ChainRuntimeOrder> nodeOrder; // in-process only; not export shared memory
     int audioStreamIndex=-1; // export selection; -1 selects the container default
     double exportStartSeconds=0.0; // export-only trim; first complete frame at/after this time
@@ -86,9 +89,15 @@ struct PlayerSnapshot {
     // from the request (HDR screenshots are JXR); no UI-thread file polling.
     std::wstring savedFramePath;
     EnhancementSettings desired,applied;bool applying=false;
+    bool captureEnhancementLoading=false;
     bool nrActive=false,srActive=false,fgActive=false;
     bool nrAutoActive=false;
     uint32_t nrAutoPercent=0,nrAutoWidth=0,nrAutoHeight=0;
+    // Smart SR: the preview graph detects the render extent; settled once a verdict
+    // held for three probes; the extent SR enlarges (zero: the ordinary SR path).
+    // Blocked: switched on, but a stage ahead of SR changes the picture.
+    bool smartSrActive=false,smartSrSettled=false,smartSrBlocked=false;
+    uint32_t smartSrWidth=0,smartSrHeight=0;
     std::wstring nrAutoStatus;
     // NR inference reuse: whether the preview graph runs it, whether Auto
     // chooses the level, the level (0 infers every frame, 1/2/3 reuse one
@@ -100,11 +109,12 @@ struct PlayerSnapshot {
     std::string nrReuseUnavailable;
     bool videoHdrActive=false; // TrueHDR actually running this graph (needs an HDR display path)
     std::wstring backendWarning;
+    bool nrPreparing=false;
     std::wstring sourceNotice;
     std::wstring colorStatus;
     // Custom (format label): the source's HDR format as one word ("Dolby Vision
     // P7", "HDR Vivid", "HDR10+", "HDR10", "HLG", "SDR"). The start-up badge and
-    // the player bar both read it; empty for captures and images.
+    // the player bar both read it; empty until a video format is known.
     std::wstring sourceHdrLabel;
     std::wstring videoHdrStatus;
     // Beauty nodes: whether the graph runs any, the faces the shared tracker saw a
@@ -164,9 +174,10 @@ struct PlayerSnapshot {
     uint64_t frames=0,generated=0;
     uint64_t captureReceived=0,captureDropped=0,nrEvaluated=0,nvofExecuted=0;
     uint64_t captureRateSkipped=0,processedCompleted=0;
-    bool captureHalfRate=false;
+    bool captureHalfRate=false,captureHalfRateSuggested=false;
     bool captureSampledBlack=false; // Sparse CPU-source samples, not no-signal detection.
     bool captureRecovering=false;unsigned captureReconnectAttempts=0;
+    uint64_t captureDriverWaitMs=0;
     double captureFps=0,captureReadAgeMs=0,captureAgeMs=0,captureAgeP95Ms=0;
     double schedulingWaitP95Ms=0,processCpuP95Ms=0,presentCpuP95Ms=0;
     // Realtime file preview: dropped enhancement opportunities this metrics
@@ -186,6 +197,7 @@ struct PlayerSnapshot {
     uint64_t pacingFrames=0,pacingRepaired=0;
     // Live HUD Lock (EnhanceGraph::hudLockState): 0 off, 1 running, 2 unavailable, 3 not with this frame generation.
     int hudLockState=0;
+    int dynamicHudState=0;
     // Live FG output hint (DisplayFgBudget.h), never applied automatically:
     // 0 = the output fits the panel, 1 = suggest turning generation off,
     // otherwise the suggested lower multiplier. Refresh and content rate are
@@ -197,6 +209,9 @@ struct PlayerSnapshot {
     // now, 3 possible, 4 active. presentationVrrSync: the 可变刷新 switch made
     // Automatic present like Vsync for it.
     unsigned displayVrr=0;
+    double displayVrrMinimumHz=0;
+    int displayCompositionMode=-1;
+    TearingHint tearingHint=TearingHint::None;
     bool presentationVrrSync=false;
     // Runtime-reported DLSSG MultiFrameCountMax: 1 = 2X only, 5 = 6X.
     // 0 = not queried yet (no session). The UI uses this to offer only the
@@ -210,10 +225,12 @@ struct PlayerSnapshot {
     // 0 = no XeSS session has reported yet; the settings UI then falls back to
     // the audited-provider probe.
     int xessMaxInterpolatedFrames=0;
+    bool xessIntelNative=false; // Active render adapter uses Intel's unmodified runtime.
     // AMD FSR frame-generation ceiling (generated frames per presented frame;
     // 1 = 2X). 0 = no FSR session has reported yet.
     int fsrMaxGeneratedFrames=0;
     std::string fsrProviderVersion;
+    std::string fsrSrProviderVersion;
     bool running=false,failed=false,image=false,capture=false,remotePlay=false;
     // The session ended because the GPU stopped completing work (frame-ready timeout or a
     // removed device / driver reset), not because the source failed.
@@ -238,12 +255,20 @@ public:
     void setEnhancementPrewarmEnabled(bool);
     bool requestSettings(EnhancementSettings,std::optional<ChainRuntimeOrder> = std::nullopt,uint64_t* acceptedRevision=nullptr);
     void requestPresentation(PresentationSettings);
+    enum class ConsoleRenderMode { Normal, LowLatency, MeasureWithoutFg, MeasureWithFg };
+    bool setConsoleRenderMode(ConsoleRenderMode);
+    bool consoleRenderReady() const;
+    double mappedGameFps() const;
+    void setConsoleAimProbe(std::shared_ptr<remoteplay::AimTest> probe) { aimReadback_.setProbe(std::move(probe)); }
     void open(HWND video,const std::wstring& path,PlayerOptions options);
 #ifdef VEYRA_ENABLE_REMOTEPLAY
     void openRemotePlay(HWND, source::RemotePlayConnectDesc, PlayerOptions);
     remoteplay::ControllerFeedback remotePlayFeedback();
     void remotePlayController(const remoteplay::ControllerState&);
-    void remotePlayLoginPin(std::string);
+    bool remotePlayMappedController(uint64_t destination, std::weak_ptr<remoteplay::MappedController>);
+    bool remotePlayInputActive() const;
+    void setRemotePlayTouchpadPressOnly(bool enabled){remotePlayTouchpadPressOnly_=enabled;}
+    bool remotePlayLoginPin(uint64_t requestId,std::string_view pin);
     // PS5 手柄控制 beside a capture card: a controller-only Remote Play session
     // (the console's keepalive video and audio are dropped on receipt). Start and
     // stop are queued to a dedicated thread, so callers never wait for the
@@ -258,6 +283,7 @@ public:
         bool starting=false,alive=false,connected=false,pinRequired=false,recovering=false,failed=false;
         bool keepaliveReady=false;double keepaliveFps=0; // console video samples dropped per second
         std::wstring message;
+        remoteplay::SessionInbox::LoginPinPrompt loginPin;
     };
     RemoteControlStatus remoteControlStatus()const;
     bool remoteControlRequested()const; // cheap: a start is queued or a session exists
@@ -275,17 +301,26 @@ public:
 #endif
 #ifdef VEYRA_ENABLE_XBOX
     void openXbox(HWND, source::XboxConnectDesc, PlayerOptions);
+    bool startXboxControl(source::XboxConnectDesc);
+    void stopXboxControl() { xboxControl_.stop(); }
+    XboxControllerSession::Status xboxControlStatus() const { return xboxControl_.status(); }
     // Pad and rumble for the running Xbox session; no-ops when none is streaming.
     void xboxController(const remoteplay::ControllerState&);
     remoteplay::ControllerFeedback xboxFeedback();
+    uint64_t xboxInputTarget() const;
+    bool xboxMappedController(uint64_t target, std::weak_ptr<remoteplay::MappedController>, bool native);
+    void xboxNativeKey(uint64_t target, xbox::KeyboardFrame);
+    void xboxNativeMouse(uint64_t target, xbox::MouseFrame);
 #endif
     void stop();
+    sink::HdmiBitstreamOutput& hdmiBitstream() { return *hdmiBitstream_; }
     void comparison(int mode,bool base,float split=.5f,bool swap=false){comparisonMode_=mode;comparisonBase_=base;comparisonSplit_=std::clamp(split,0.0f,1.0f);comparisonSwap_=swap;}
     void pause(bool p);
     bool setPlaybackRate(double rate);
     void setFullscreenMemoryProtection(bool enabled);
+    void setFullscreenFrameStats(int corner){fullscreenFrameStatsCorner_=corner;}
     void observeHdrCoverage(bool on){hdrCoverageObserved_=on;}
-    void previewView(PreviewView view){if(!std::isfinite(view.zoom)||!std::isfinite(view.centerX)||!std::isfinite(view.centerY)||!std::isfinite(view.displayAspect)||view.displayAspect<0||view.mode<0||view.mode>6)return;std::lock_guard lock(mutex_);view.zoom=std::clamp(view.zoom,.05f,64.0f);if(view.displayAspect==0)view.displayAspect=previewView_.displayAspect;view.rotationDegrees=previewView_.rotationDegrees;view.userQuarterTurns=previewView_.userQuarterTurns;previewView_=view;}
+    void previewView(PreviewView view){if(!std::isfinite(view.zoom)||!std::isfinite(view.centerX)||!std::isfinite(view.centerY)||!std::isfinite(view.displayAspect)||view.displayAspect<0||view.mode<0||view.mode>PreviewView::kAdaptiveWideMode)return;std::lock_guard lock(mutex_);view.zoom=std::clamp(view.zoom,.05f,64.0f);view.adaptivePreservation=std::clamp(view.adaptivePreservation,0,100);view.adaptiveZoom=std::clamp(view.adaptiveZoom,0,15);if(view.displayAspect==0)view.displayAspect=previewView_.displayAspect;view.rotationDegrees=previewView_.rotationDegrees;view.userQuarterTurns=previewView_.userQuarterTurns;previewView_=view;}
     bool rotatePreviewClockwise(uint64_t session){std::lock_guard lock(mutex_);if(session!=snapshot_.sessionId||(!snapshot_.running&&!snapshot_.image))return false;previewView_.rotateClockwise();return true;}
     PreviewView previewView()const{std::lock_guard lock(mutex_);return previewView_;}
     void setVolume(float gain,bool mute);
@@ -306,6 +341,11 @@ public:
     bool uninstallVirtualCamera(std::wstring& error);
     bool installVirtualCamera(std::wstring& error);
     VirtualCameraStatus virtualCameraSnapshot()const;
+    // On-screen text for live translation (ScreenTextCapture.h): while enabled, a
+    // region of the presented picture is read by Windows OCR a few times a second.
+    // Any thread.
+    void setScreenText(bool enabled,const ScreenTextOptions& options);
+    ScreenTextStatus screenTextSnapshot()const;
     // Instant replay (#103): while enabled, the last options.replaySeconds of
     // whatever is presented stay in memory, across sessions; saveReplay()
     // writes them to a new file in the background. Any thread.
@@ -316,12 +356,16 @@ public:
     // the UI; queried in the background on events only. Any thread.
     DisplayStateService& displayStates(){return displayStates_;}
 private:
+#ifdef VEYRA_ENABLE_XBOX
+    std::shared_ptr<source::XboxSessionSource> xboxInputSession(uint64_t target = 0) const;
+    XboxControllerSession xboxControl_;
+#endif
     void run(HWND,std::wstring,PlayerOptions,std::shared_ptr<source::RemotePlayConnectDesc> remoteRequest={},std::shared_ptr<source::MoonlightConnectDesc> moonlightRequest={},std::shared_ptr<source::XboxConnectDesc> xboxRequest={});
     void runLargeImage(HWND,const sink::RgbaImage&,PlayerOptions,gfx::D3D12DeviceContext&,gfx::CommandSlotRing&);
     void post(std::function<void()>);
     void dispatch();
     void status(const std::wstring&,bool failed=false);
-    void noteEngineHang(uint64_t stalledMs);
+    void noteEngineHang(uint64_t stalledMs,bool captureDriver);
 #ifdef VEYRA_ENABLE_REMOTEPLAY
     void controlLoop(std::stop_token);
     void waitRemoteControlIdle();
@@ -355,7 +399,11 @@ private:
     std::unique_ptr<LiveRecorder> replay_=std::make_unique<LiveRecorder>(true);
     PresentCaptureFanout recordingCaptures_{*recorder_,*replay_};
     std::unique_ptr<VirtualCamera> virtualCamera_=std::make_unique<VirtualCamera>();
-    PresentCaptureFanout captures_{recordingCaptures_,*virtualCamera_};
+    std::unique_ptr<ScreenTextCapture> screenText_=std::make_unique<ScreenTextCapture>();
+    PresentCaptureFanout outputCaptures_{*virtualCamera_,*screenText_};
+    ConsoleAimReadback aimReadback_;
+    PresentCaptureFanout observedCaptures_{outputCaptures_,aimReadback_};
+    PresentCaptureFanout captures_{recordingCaptures_,observedCaptures_};
     // Declared before worker_: it outlives the engine thread's presenters.
     DisplayStateService displayStates_;
     std::thread worker_;
@@ -364,16 +412,29 @@ private:
     std::condition_variable wake_;std::function<void()> pending_;bool shutdown_=false,busy_=false;
     // Owner-thread stall detection (field logs(15)); created before worker_ starts.
     std::unique_ptr<EngineWatchdog> watchdog_;
+    std::unique_ptr<class CaptureDriverWorker> captureDriver_;  // playback-owner only
     std::condition_variable dispatchDone_;bool dispatchExited_=false; // mutex_
     std::wstring hangPreviousStatus_; // mutex_
     EnhancementSettings desired_;uint64_t nextRevision_=1;
     std::optional<ChainRuntimeOrder> desiredNodeOrder_; // protected by mutex_, paired with desired_
+    uint64_t publishSettingsRequest(EnhancementSettings, std::optional<ChainRuntimeOrder>); // mutex held
+    struct ConsoleRenderScope {
+        ConsoleRenderMode mode = ConsoleRenderMode::Normal;
+        uint64_t session = 0;
+        uint32_t multiplier = 1;
+        PresentationSettings presentation;
+    } consoleScope_; // mutex held
     std::atomic<bool> stop_{false},paused_{false},muted_{false};
     std::atomic<bool> captureAudioMonitoring_{true};
+    std::shared_ptr<sink::HdmiBitstreamOutput> hdmiBitstream_;
     std::atomic<float> volume_{1};uint64_t sessionId_=0;
     std::atomic<double> seekSeconds_{-1};
     std::atomic<double> requestedPlaybackRate_{1};
     std::atomic<bool> fullscreenMemoryProtection_{false};
+    std::atomic<int> fullscreenFrameStatsCorner_{-1};
+#ifdef VEYRA_ENABLE_REMOTEPLAY
+    std::atomic<bool> remotePlayTouchpadPressOnly_{false};
+#endif
     std::atomic<bool> hdrCoverageObserved_{false};
     int pendingAudioTrack_=-1;uint64_t pendingAudioSession_=0; // mutex_
     std::atomic<int> comparisonMode_{0};std::atomic<bool> comparisonBase_{false};std::atomic<float> comparisonSplit_{.5f};std::atomic<bool> comparisonSwap_{false};
