@@ -47,6 +47,7 @@
 
 #include <chrono>
 #include <cerrno>
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -256,8 +257,24 @@ bool syncVideoGeometry(QQuickWindow* window, QQuickItem* host) {
     }
     // Called every rendered frame: only a changed rect reaches the window manager,
     // so a moving popover never makes the presenter see a spurious resize.
+    // last stores {x,y,w,h} in a RECT (not a true Win32 rect).
     static RECT last{-1, -1, -1, -1};
-    if (IsWindowVisible(g_video) && last.left == x && last.top == y && last.right == w && last.bottom == h) return true;
+    if (IsWindowVisible(g_video) && last.left == x && last.top == y && last.right == w && last.bottom == h)
+        return true;
+    // Live log: host height thrash 648↔662 DIP (14 DIP ≈ 31 px @ 225% DPI) every
+    // ~250–300 ms while a cover/status chrome reflows. A short settle window still
+    // applied each side of that oscillation. Ignore sub-threshold deltas entirely;
+    // real resizes / fullscreen jumps clear the threshold and apply immediately.
+    const auto delta = [](int a, int b) { return a > b ? a - b : b - a; };
+    const bool haveLast = last.left >= 0 && last.top >= 0 && last.right > 0 && last.bottom > 0;
+    if (haveLast && IsWindowVisible(g_video)) {
+        const int dx = delta(x, last.left), dy = delta(y, last.top);
+        const int dw = delta(w, last.right), dh = delta(h, last.bottom);
+        const int ref = std::max(last.right, last.bottom);
+        const int threshold = std::max(64, ref / 40); // ≥64 px or ~2.5% of last size
+        if (dx <= threshold && dy <= threshold && dw <= threshold && dh <= threshold)
+            return true;
+    }
     last = RECT{x, y, w, h};
     SetLastError(0);
     const BOOL placed = SetWindowPos(g_video, HWND_TOP, x, y, w, h,

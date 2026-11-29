@@ -31,6 +31,10 @@ This fork does **not** claim ownership of the original Veyra project.
 8. **GPU select = compute pin:** choosing a specific GPU in 性能設定 pins both monitor and compute/enhance/FG/export to that card; 「自动」 uses the highest-performance adapter (no separate follow toggle).
 9. **Startup music:** off by default; only plays when `introMusic` is explicitly enabled.
 10. **Helper tools (optional):** `tools/gpu-bind/` — Windows helper sources to write `monitorGpu` / `computeOnMonitorGpu` for portable builds.
+11. **Pro meters latch:** `metersHeight` no longer samples fill-height card `implicitHeight` (stops idle picture/HWND size thrash); `syncVideoGeometry` ignores sub-threshold host deltas.
+12. **Cross-GPU DXGI bridge:** Desktop Duplication runs on the **display** adapter; when compute GPU differs, frames bridge via staging Map/`UpdateSubresource`. Process GPU stays user-chosen (no forced same-GPU pin).
+13. **Screen source dialog (LS-like):** process GPU + output display rows; displays labeled `插在N号显卡`. Output display applies on picture fullscreen only — not on capture start (avoids primary white HWND flash from `setScreen`).
+14. **AMD OF → NVOF keep FG:** NVIDIA builds without `VEYRA_HAS_AMD_OF` mark AMD FidelityFX OF unavailable; backend recovery falls back Amd→NVOF once instead of clearing `multiplier` / killing VFG.
 
 ## Third-party / proprietary
 

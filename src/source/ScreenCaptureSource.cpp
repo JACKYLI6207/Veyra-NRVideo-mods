@@ -212,6 +212,12 @@ std::vector<ScreenCaptureTarget> ScreenCaptureSource::targets(ScreenTargetKind k
 struct ScreenCaptureSource::Impl {
     ScreenCaptureOptions options;SourceInfo info;ScreenCaptureMetrics metrics;
     ComPtr<ID3D11Device5> device;ComPtr<ID3D11DeviceContext4> context;
+    // DXGI Desktop Duplication must run on the adapter that drives the monitor.
+    // When that is not the processing GPU, capture on the display adapter and
+    // bridge pixels to `device` via a staging Map (cross-GPU DXGI).
+    ComPtr<ID3D11Device5> dupDevice;ComPtr<ID3D11DeviceContext4> dupContext;
+    ComPtr<ID3D11Texture2D> bridgeStaging;unsigned bridgeW=0,bridgeH=0;DXGI_FORMAT bridgeFormat=DXGI_FORMAT_UNKNOWN;
+    bool crossGpuDup=false;
     ComPtr<ID3D12Device> consumer;ComPtr<ID3D11Fence> producerFence;ComPtr<ID3D12Fence> fence;
     ComPtr<IDXGIOutputDuplication> duplication;
     winrt::Windows::Graphics::DirectX::Direct3D11::IDirect3DDevice wrapped{nullptr};
@@ -310,14 +316,27 @@ struct ScreenCaptureSource::Impl {
         if(!info.nominalRateNum||!info.nominalRateDen)return 10000000LL/60;
         return 10000000LL*info.nominalRateDen/info.nominalRateNum;
     }
-    void setRate(DXGI_RATIONAL rate,const char* reason,HMONITOR monitor){
+    // soft=true: learned window-content rate drift. Update the limit without
+    // marking Discontinuity / zeroing nextPts — those hard resets made Follow
+    // mode flicker the enhanced picture and clear GPU stage timings every few
+    // hundred ms when the EMA wobbles (FFXIV live log: PtsDiscontinuity ~2/s).
+    void setRate(DXGI_RATIONAL rate,const char* reason,HMONITOR monitor,bool soft=false){
         if(!rate.Numerator||!rate.Denominator)return;
         if(info.nominalRateNum==int(rate.Numerator)&&info.nominalRateDen==int(rate.Denominator))return;
+        const double newHz=double(rate.Numerator)/rate.Denominator;
+        if(soft&&info.nominalRateNum&&info.nominalRateDen){
+            const double oldHz=double(info.nominalRateNum)/info.nominalRateDen;
+            // Ignore EMA jitter under ±2 Hz or ±5% (whichever is larger).
+            if(std::abs(newHz-oldHz)<std::max(2.0,oldHz*0.05))return;
+        }
         info.nominalRateNum=int(rate.Numerator);info.nominalRateDen=int(rate.Denominator);
-        info.averageFps=double(rate.Numerator)/rate.Denominator;nextPts=0;
-        if(sequence)wasWaiting=true;
-        log::info("screen-rate",std::format("{} followWindow={} followDisplay={} limit={}/{} ({:.3f} Hz) monitor={}",
-            reason,followWindow(),options.fps==0&&options.kind==ScreenTargetKind::Monitor,
+        info.averageFps=newHz;
+        if(!soft){
+            nextPts=0;
+            if(sequence)wasWaiting=true;
+        }
+        log::info("screen-rate",std::format("{}{} followWindow={} followDisplay={} limit={}/{} ({:.3f} Hz) monitor={}",
+            reason,soft?" soft":"",followWindow(),options.fps==0&&options.kind==ScreenTargetKind::Monitor,
             rate.Numerator,rate.Denominator,info.averageFps,uint64_t(monitor)));
         applyMinUpdateInterval();
     }
@@ -326,7 +345,8 @@ struct ScreenCaptureSource::Impl {
         if(options.kind==ScreenTargetKind::Window){
             if(contentSamples>=3&&contentIntervalEma>0){
                 const double hz=std::clamp(10000000.0/contentIntervalEma,1.0,240.0);
-                setRate({UINT(hz*1000.0+0.5),1000},"windowContent",monitor);
+                // First lock-in may still soft-update; never hard-reset on drift.
+                setRate({UINT(hz*1000.0+0.5),1000},"windowContent",monitor,true);
             }else applyMinUpdateInterval();
             return;
         }
@@ -371,7 +391,9 @@ struct ScreenCaptureSource::Impl {
                 contentIntervalEma=contentSamples?contentIntervalEma*0.82+dt*0.18:dt;
                 ++contentSamples;
                 info.averageFps=std::clamp(10000000.0/contentIntervalEma,1.0,240.0);
-                if(contentSamples==3||contentSamples%30==0)updateRate(nullptr);
+                // Re-evaluate the capture limit less often; setRate's deadband
+                // also no-ops tiny drifts so FG history is not reset.
+                if(contentSamples==3||contentSamples%60==0)updateRate(nullptr);
             }
         }
         lastFp=fp;haveFp=true;lastContentPts=pts;return true;
@@ -433,14 +455,38 @@ struct ScreenCaptureSource::Impl {
             log::warn("screen",std::format("capture border kept hr=0x{:08X} {}",uint32_t(e.code()),winrt::to_string(e.message())));
         }
     }
+    ID3D11Device5* capturer()const{return dupDevice?dupDevice.Get():device.Get();}
+    ID3D11DeviceContext4* capturerContext()const{return dupContext?dupContext.Get():context.Get();}
+    void ensureBridgeStaging(unsigned width,unsigned height){
+        if(bridgeStaging&&bridgeW==width&&bridgeH==height&&bridgeFormat==format)return;
+        bridgeStaging.Reset();bridgeW=width;bridgeH=height;bridgeFormat=format;
+        D3D11_TEXTURE2D_DESC td{};td.Width=width;td.Height=height;td.MipLevels=td.ArraySize=1;td.Format=format;
+        td.SampleDesc.Count=1;td.Usage=D3D11_USAGE_STAGING;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        check(capturer()->CreateTexture2D(&td,nullptr,&bridgeStaging),"cross-GPU DXGI staging");
+    }
+    void copyDupToProcessing(ID3D11Texture2D* src,const D3D11_BOX& box,ID3D11Texture2D* dst,unsigned width,unsigned height){
+        if(!crossGpuDup){
+            context->CopySubresourceRegion(dst,0,0,0,0,src,0,&box);
+            return;
+        }
+        // Display GPU → staging Map → processing GPU UpdateSubresource. Same-adapter
+        // NT shares cannot cross two discrete GPUs; this is the portable bridge.
+        ensureBridgeStaging(width,height);
+        capturerContext()->CopySubresourceRegion(bridgeStaging.Get(),0,0,0,0,src,0,&box);
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        check(capturerContext()->Map(bridgeStaging.Get(),0,D3D11_MAP_READ,0,&mapped),"cross-GPU DXGI map");
+        context->UpdateSubresource(dst,0,nullptr,mapped.pData,mapped.RowPitch,0);
+        capturerContext()->Unmap(bridgeStaging.Get(),0);
+    }
     void startDuplication(){
-        ComPtr<IDXGIDevice> dxgi;check(device.As(&dxgi),"DXGI device");ComPtr<IDXGIAdapter> adapter;check(dxgi->GetAdapter(&adapter),"adapter");
+        ComPtr<IDXGIDevice> dxgi;check(capturer()->QueryInterface(IID_PPV_ARGS(&dxgi)),"DXGI capturer");
+        ComPtr<IDXGIAdapter> adapter;check(dxgi->GetAdapter(&adapter),"capturer adapter");
         for(UINT i=0;;++i){ComPtr<IDXGIOutput> output;const auto hr=adapter->EnumOutputs(i,&output);if(hr==DXGI_ERROR_NOT_FOUND)break;check(hr,"EnumOutputs");
             DXGI_OUTPUT_DESC d{};check(output->GetDesc(&d),"output description");if(uint64_t(d.Monitor)!=options.target)continue;
             if(d.Rotation!=DXGI_MODE_ROTATION_IDENTITY)throw winrt::hresult_error(E_NOTIMPL,L"旋转显示器请使用 Windows 采集方式");
             ComPtr<IDXGIOutput5> five;check(output.As(&five),"IDXGIOutput5");
-            const DXGI_FORMAT formats[]={format};check(five->DuplicateOutput1(device.Get(),0,1,formats,&duplication),"DuplicateOutput1");return;
-        }throw winrt::hresult_error(DXGI_ERROR_NOT_FOUND,L"兼容方式要求显示器连接在处理显卡上；请选择 Windows 采集");
+            const DXGI_FORMAT formats[]={format};check(five->DuplicateOutput1(capturer(),0,1,formats,&duplication),"DuplicateOutput1");return;
+        }throw winrt::hresult_error(DXGI_ERROR_NOT_FOUND,L"找不到该显示器的 DXGI 输出；请确认显示器已连接，或改用 Windows 采集");
     }
 };
 ScreenCaptureSource::ScreenCaptureSource():p_(std::make_unique<Impl>()){}
@@ -467,7 +513,23 @@ bool ScreenCaptureSource::open(const SourceOpenDesc& desc){
         check(p.consumer->OpenSharedHandle(handle.value,IID_PPV_ARGS(&p.fence)),"Open fence D3D12");
         if(o.kind==ScreenTargetKind::Monitor){excludeOwnWindows();p.exclusion=true;}
         if(o.method==ScreenCaptureMethod::Duplication){
+            if(o.kind!=ScreenTargetKind::Monitor)throw winrt::hresult_error(E_NOTIMPL,L"DXGI 仅支持显示器；窗口请用 Windows 采集");
             if(o.cursor)throw winrt::hresult_error(E_NOTIMPL,L"兼容方式请关闭鼠标指针，或改用 Windows 采集");
+            // DuplicateOutput must use the adapter that owns the output. When the
+            // processing GPU differs (dual dGPU), open a second D3D11 device on the
+            // display adapter and bridge frames across (see copyDupToProcessing).
+            const auto displayLuid=displayAdapterLuid(monitor);
+            const auto ownLuid=p.consumer->GetAdapterLuid();
+            const uint64_t processing=uint64_t(uint32_t(ownLuid.HighPart))<<32|ownLuid.LowPart;
+            p.crossGpuDup=displayLuid&&displayLuid!=processing;
+            if(p.crossGpuDup){
+                ComPtr<IDXGIAdapter> displayAdapter;
+                check(factory->EnumAdapterByLuid(LUID{DWORD(displayLuid&0xFFFFFFFFu),LONG(displayLuid>>32)},IID_PPV_ARGS(&displayAdapter)),"display adapter");
+                ComPtr<ID3D11Device> captureDevice;ComPtr<ID3D11DeviceContext> captureContext;
+                check(D3D11CreateDevice(displayAdapter.Get(),D3D_DRIVER_TYPE_UNKNOWN,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,&captureDevice,nullptr,&captureContext),"D3D11CreateDevice display");
+                check(captureDevice.As(&p.dupDevice),"display D3D11 device5");check(captureContext.As(&p.dupContext),"display D3D11 context4");
+                log::warn("screen","DXGI cross-GPU: capturing on display adapter, bridging to processing GPU via staging (prefer WGC or same-GPU for lower cost)");
+            }
             p.startDuplication();DXGI_OUTDUPL_DESC d{};p.duplication->GetDesc(&d);p.poolSize={int(d.ModeDesc.Width),int(d.ModeDesc.Height)};
         }else{
             if(!GraphicsCaptureSession::IsSupported())throw winrt::hresult_error(E_NOTIMPL,L"系统不支持 Windows Graphics Capture");
@@ -485,10 +547,10 @@ bool ScreenCaptureSource::open(const SourceOpenDesc& desc){
         if(p.poolSize.Width<=int(o.left+o.right)||p.poolSize.Height<=int(o.top+o.bottom))throw winrt::hresult_error(E_INVALIDARG,L"裁剪范围超出画面");
         p.info.opened=true;p.info.kind=pipeline::SourceKind::ScreenCapture;p.info.width=p.poolSize.Width-o.left-o.right;p.info.height=p.poolSize.Height-o.top-o.bottom;p.info.displayAspect=(p.poolSize.Height-o.top-o.bottom)>0?double(p.poolSize.Width-o.left-o.right)/(p.poolSize.Height-o.top-o.bottom):0.0;
         p.updateRate(monitor);p.info.hardwareDecodeActive=true;
-        p.info.videoDecodePath=o.method==ScreenCaptureMethod::Wgc?"WGC shared GPU":"DXGI duplication shared GPU";
+        p.info.videoDecodePath=o.method==ScreenCaptureMethod::Wgc?"WGC shared GPU":(p.crossGpuDup?"DXGI duplication cross-GPU bridge":"DXGI duplication shared GPU");
         p.info.containerName="screen";p.info.videoCodecName="GPU RGB";p.info.videoPixelFormatName=p.hdr?"scRGB FP16":"BGRA8 sRGB";p.color();
         p.clockOffset=host100ns()-qpc100ns();p.lastFrameHost=host100ns();p.frame=av_frame_alloc();if(!p.frame)throw std::bad_alloc();
-        log::info("screen",std::format("opened method={} target={} size={}x{} hdr={} fpsLimit={:.3f} followWindow={} followDisplay={} cursor={} borderless={} otherVirtualDesktop={} pool=6 cpuReadback=0 audioCapture=0",unsigned(o.method),o.target,p.info.width,p.info.height,p.hdr,p.info.averageFps,p.followWindow(),o.fps==0&&o.kind==ScreenTargetKind::Monitor,o.cursor,o.borderless||o.kind==ScreenTargetKind::Monitor,p.otherDesktop));
+        log::info("screen",std::format("opened method={} target={} size={}x{} hdr={} fpsLimit={:.3f} followWindow={} followDisplay={} cursor={} borderless={} otherVirtualDesktop={} pool=6 cpuReadback={} audioCapture=0",unsigned(o.method),o.target,p.info.width,p.info.height,p.hdr,p.info.averageFps,p.followWindow(),o.fps==0&&o.kind==ScreenTargetKind::Monitor,o.cursor,o.borderless||o.kind==ScreenTargetKind::Monitor,p.otherDesktop,p.crossGpuDup?1:0));
         return true;
     }catch(const winrt::hresult_error& e){p.message=std::format(L"屏幕采集失败 0x{:08X}：{}",uint32_t(e.code()),e.message().c_str());log::error("screen",winrt::to_string(p.message));}
     catch(const std::exception& e){p.message=L"屏幕采集资源分配失败";log::error("screen",e.what());}
@@ -566,8 +628,10 @@ SourceReadStatus ScreenCaptureSource::read(pipeline::FramePacket& packet,const A
             if(pts<=p.lastPts||pts<p.nextPts-p.interval()/4){++p.metrics.dropped;return SourceReadStatus::Waiting;}
         }
         av_frame_unref(p.frame);auto slot=p.acquire(w,h);if(!slot){++p.metrics.dropped;return SourceReadStatus::Waiting;}
-        D3D11_BOX box{o.left,o.top,0,o.left+w,o.top+h,1};p.context->CopySubresourceRegion(slot->producer.Get(),0,0,0,0,texture.Get(),0,&box);
+        D3D11_BOX box{o.left,o.top,0,o.left+w,o.top+h,1};
+        p.copyDupToProcessing(texture.Get(),box,slot->producer.Get(),w,h);
         check(p.context->Signal(p.producerFence.Get(),++p.signal),"producer Signal");p.context->Flush();
+        if(p.crossGpuDup&&p.dupContext)p.dupContext->Flush();
         auto* owner=new std::shared_ptr<Surface>(slot);
         p.frame->buf[0]=av_buffer_create(reinterpret_cast<uint8_t*>(owner),sizeof(*owner),[](void*,uint8_t* bytes){delete reinterpret_cast<std::shared_ptr<Surface>*>(bytes);},nullptr,0);
         if(!p.frame->buf[0]){delete owner;throw std::bad_alloc();}
@@ -600,8 +664,9 @@ void ScreenCaptureSource::close()noexcept{
     try{if(p_->pool)p_->pool.Close();}catch(...){}
     p_->session=nullptr;p_->pool=nullptr;p_->item=nullptr;p_->wrapped=nullptr;p_->duplication.Reset();
     if(p_->exclusion){restoreOwnWindows();p_->exclusion=false;}
-    av_frame_free(&p_->frame);p_->slots={};p_->fpStaging.Reset();p_->haveFp=false;p_->contentSamples=0;p_->contentIntervalEma=0;p_->lastContentPts=0;
-    p_->fence.Reset();p_->producerFence.Reset();p_->context.Reset();p_->device.Reset();p_->consumer.Reset();p_->info.opened=false;
+    av_frame_free(&p_->frame);p_->slots={};p_->fpStaging.Reset();p_->bridgeStaging.Reset();p_->haveFp=false;p_->contentSamples=0;p_->contentIntervalEma=0;p_->lastContentPts=0;
+    p_->bridgeW=p_->bridgeH=0;p_->bridgeFormat=DXGI_FORMAT_UNKNOWN;p_->crossGpuDup=false;
+    p_->fence.Reset();p_->producerFence.Reset();p_->dupContext.Reset();p_->dupDevice.Reset();p_->context.Reset();p_->device.Reset();p_->consumer.Reset();p_->info.opened=false;
 }
 const SourceInfo& ScreenCaptureSource::info()const{return p_->info;}
 std::wstring ScreenCaptureSource::status()const{return p_->message;}

@@ -89,13 +89,43 @@ DialogLayer {
     DialogGroup {
         VRow {
             label: qsTr("采集方式")
-            hint: screenDialog.o.kind === 1 ? qsTr("DXGI 为显示器兼容方式，无鼠标指针；捕获显示器时不显示黄色边框，Veyra 自己也不会出现在截图和录屏里") : qsTr("窗口只能用 Windows Graphics Capture")
+            hint: screenDialog.o.kind === 1
+                  ? qsTr("DXGI 无鼠标指针、无黄框。底层仍在「捕获目标显示器」所在显卡上 Duplicate；处理显卡可另选（跨卡会桥接，比同卡更耗）。输出显示器对应 LS 的 Output Display。")
+                  : qsTr("窗口只能用 Windows Graphics Capture")
             VSeg {
                 enabled: screenDialog.o.kind === 1
                 opacity: enabled ? 1 : 0.5
                 options: [{ id: "0", label: "WGC" }, { id: "1", label: "DXGI" }]
                 current: String(screenDialog.o.method)
                 onPicked: id => veyra.setScreenOption("method", Number(id))
+            }
+        }
+        VRow {
+            visible: screenDialog.o.kind === 1 && screenDialog.o.method === 1
+            label: qsTr("处理显卡")
+            hint: qsTr("对应 Lossless Scaling Preferred GPU：NR / 补帧跑在哪张卡。与捕获显示器同卡最快；跨卡可分工但更耗")
+            VSelect {
+                objectName: "screen-process-gpu"
+                implicitWidth: 300
+                options: veyra.gpuMonitorChoices
+                value: (options.find(o => o.id === (veyra.preferences.monitorGpu || "")) || options[0] || { label: "—" }).label
+                onPicked: id => veyra.setPreference("monitorGpu", id)
+            }
+        }
+        VRow {
+            visible: screenDialog.o.kind === 1 && screenDialog.o.method === 1
+            label: qsTr("输出显示器")
+            hint: qsTr("对应 Lossless Scaling Output Display：开始捕获后把 Veyra 窗口放到这块屏（全屏时也会用它）")
+            VSelect {
+                objectName: "screen-output-display"
+                implicitWidth: 300
+                options: [{ id: "", label: qsTr("当前显示器") }].concat(veyra.fullscreenDisplays())
+                value: {
+                    const id = veyra.preferences.fullscreenDisplay || ""
+                    const hit = options.find(o => o.id === id)
+                    return (hit || options[0] || { label: "—" }).label
+                }
+                onPicked: id => veyra.setPreference("fullscreenDisplay", id)
             }
         }
         VRow {

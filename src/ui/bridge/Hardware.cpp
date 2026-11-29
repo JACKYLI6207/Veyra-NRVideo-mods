@@ -8,6 +8,7 @@
 #include "veyra/gfx/RifeDmlBackend.h"
 #include "veyra/gfx/AmfVideoSrBackend.h"
 #include "veyra/gfx/XessSrBackend.h"
+#include "veyra/guidance/AmdOpticalFlow.h"
 
 namespace veyra::ui {
 
@@ -138,7 +139,10 @@ static QVariantMap scanEffectCapabilities() {
                    !rifeRuntime ? QObject::tr("需要 runtime/rife 中的 ONNX Runtime、DirectML 和 RIFE 模型") : QString{}}};
     add("hdr", H::Nvidia, exists(nr / "nvngx_truehdr.dll"), QObject::tr("需要 NVIDIA RTX 显卡"));
     add("flow0", H::Nvidia, true, QObject::tr("需要 NVIDIA RTX 显卡及 NVOF 驱动"));
-    add("flow1", H::CrossVendor, true, QObject::tr("需要支持 DirectX 12 的硬件显卡"));
+    add("flow1", H::CrossVendor, guidance::amdOpticalFlowCompiledIntoBuild(),
+        guidance::amdOpticalFlowCompiledIntoBuild()
+            ? QObject::tr("需要支持 DirectX 12 的硬件显卡")
+            : QObject::tr("当前构建未编译 AMD FidelityFX 光流"));
     return out;
 }
 // All callers are on the bridge/UI thread. Snapshot reads must not perform
@@ -218,8 +222,14 @@ QString disableUnavailableEffects(engine::ChainConfiguration& configuration) {
             }
         }
         if (globals.opticalFlowBackend == engine::OpticalFlowBackend::Nvidia &&
-            !caps.value("flow0").toMap().value("available").toBool())
+            !caps.value("flow0").toMap().value("available").toBool() &&
+            caps.value("flow1").toMap().value("available").toBool())
             globals.opticalFlowBackend = engine::OpticalFlowBackend::AmdFidelityFx;
+        if (globals.opticalFlowBackend == engine::OpticalFlowBackend::AmdFidelityFx &&
+            !caps.value("flow1").toMap().value("available").toBool())
+            globals.opticalFlowBackend = caps.value("flow0").toMap().value("available").toBool()
+                ? engine::OpticalFlowBackend::Nvidia
+                : engine::OpticalFlowBackend::GpuDis;
         // A double SR second algorithm this card cannot run (a profile moved from
         // an NVIDIA card) follows the base algorithm, or double SR turns off.
         const auto runs = [&](uint32_t quality) { return caps.value("sr" + QString::number(quality)).toMap().value("available").toBool(); };

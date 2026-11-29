@@ -7,6 +7,13 @@
 #endif
 
 namespace veyra::guidance {
+bool amdOpticalFlowCompiledIntoBuild() {
+#ifdef VEYRA_HAS_AMD_OF
+    return true;
+#else
+    return false;
+#endif
+}
 struct AmdOpticalFlow::Impl {
     uint32_t w=0,h=0;
     uint32_t framesSinceReset=0;

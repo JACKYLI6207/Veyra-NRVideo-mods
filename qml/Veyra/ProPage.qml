@@ -630,7 +630,15 @@ VPage {
     // One geometry contract for this layout and Main's native video HWND.
     // These are available before the first layout pass when a source is opened.
     readonly property real videoColumnWidth: Math.max(1, root.width - root.inspectorWidth - 14 * 2 - 10)
-    readonly property real metersHeight: Math.max(172, meter3Content.implicitHeight + 28, stageGrid.implicitHeight + 66)
+    // Stable meters band only. Never sample meter3Content/stageGrid implicitHeight:
+    // those cards Layout.fillHeight + anchors.fill, so reading them back into
+    // videoCardHeight made the picture and meters fight (~14 DIP host thrash
+    // 648↔662 on an otherwise static Pro page).
+    readonly property real metersHeight: {
+        const stages = Math.max(0, veyra.stageTimings.length)
+        const rows = Math.max(1, Math.ceil(stages / 2))
+        return Math.max(172, 66 + rows * 22)
+    }
     readonly property real pictureSpace: root.height - 14 * 2 - head.height - 10 - transport.height
     readonly property bool showMeters: root.onboardingActive || pictureSpace >= metersHeight + 10 + 80
     readonly property real videoCardHeight: Math.max(transport.height + 1,

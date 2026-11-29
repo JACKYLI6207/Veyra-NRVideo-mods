@@ -414,7 +414,12 @@ Window {
             if (root.page === "set") root.goPage("pro")
             else if (root.page === "home") root.goPage("min")
         }
-        onStartScreen: if (root.page === "home") root.goPage("min")
+        onStartScreen: {
+            if (root.page === "home") root.goPage("min")
+            // Do not call placeFullscreenWindow here: setScreen/recreate flashes a
+            // white top-level HWND on the primary monitor. Output Display only
+            // applies when entering picture fullscreen (see toggleFullscreen).
+        }
         onStartScreenCrop: {
             root.goPage("min")
             screenCrop.begin(veyra.screenOptions)

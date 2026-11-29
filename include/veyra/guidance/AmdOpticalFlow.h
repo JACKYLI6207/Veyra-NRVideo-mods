@@ -4,6 +4,8 @@
 #include <memory>
 
 namespace veyra::guidance {
+// NVIDIA portable builds often omit VEYRA_HAS_AMD_OF; UI must not offer AMD OF then.
+bool amdOpticalFlowCompiledIntoBuild();
 // Records FidelityFX OF on the application's queue. The caller drains that
 // queue before destruction; input/output return to their incoming states.
 class AmdOpticalFlow {

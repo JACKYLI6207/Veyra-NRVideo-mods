@@ -3,9 +3,11 @@
 #include "../LoginStartup.h"
 #include <QColor>
 #include <QWindow>
+#include <windows.h>
 #include "veyra/ngx/AnrProvider.h"
 #include "veyra/gfx/AmfFrcBackend.h"
 #include "veyra/gfx/RifeDmlBackend.h"
+#include "veyra/source/ScreenCaptureSource.h"
 #include "veyra/ui/UpdateChecker.h"
 
 namespace veyra::ui {
@@ -263,10 +265,35 @@ QVariantList QmlPlayerBridge::fullscreenDisplays() const {
         const auto size = bounds.size() * screen->devicePixelRatio();
         auto name = screen->name();
         if ((name.isEmpty() || name.startsWith(QStringLiteral("\\\\.\\"))) && !description.isEmpty()) name = description;
+        // Which compute slot drives this panel (一号显卡 / 二号显卡), matched by
+        // the monitor's display-path adapter LUID against the GPU menu list.
+        QString gpuTag;
+        int gpuSlot = 0;
+        RECT area{bounds.left(), bounds.top(), bounds.right(), bounds.bottom()};
+        if (const HMONITOR monitor = MonitorFromRect(&area, MONITOR_DEFAULTTONULL)) {
+            const uint64_t luid = source::displayAdapterLuid(monitor);
+            for (const auto& adapter : impl_->gpuAdapters) {
+                const uint64_t adapterLuid = uint64_t(adapter.luidHigh) << 32 | adapter.luidLow;
+                if (!luid || adapterLuid != luid) continue;
+                gpuSlot = adapter.slotIndex;
+                const int bar = adapter.name.indexOf(QLatin1String(" | "));
+                gpuTag = bar > 0 ? adapter.name.left(bar) : adapter.name;
+                break;
+            }
+            if (gpuTag.isEmpty() && luid)
+                gpuTag = tr("未知显卡");
+        }
         auto label = QStringLiteral("%1 · %2×%3 · %4 Hz · (%5, %6)")
             .arg(name).arg(size.width()).arg(size.height()).arg(qRound(screen->refreshRate()))
             .arg(bounds.x()).arg(bounds.y());
-        displays.append(QVariantMap{{"id", id}, {"label", std::move(label)}});
+        if (!gpuTag.isEmpty())
+            label = tr("插在%1").arg(gpuTag) + QStringLiteral(" · ") + label;
+        displays.append(QVariantMap{
+            {"id", id},
+            {"label", std::move(label)},
+            {"gpuSlot", gpuSlot},
+            {"gpuLabel", gpuTag},
+        });
     }
     return displays;
 }

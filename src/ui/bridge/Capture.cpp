@@ -746,8 +746,17 @@ bool QmlPlayerBridge::startScreenCapture(bool cropPreview) {
     value.left = o.value("left").toUInt(); value.top = o.value("top").toUInt();
     value.right = o.value("right").toUInt(); value.bottom = o.value("bottom").toUInt();
     if (cropPreview) value.left = value.top = value.right = value.bottom = 0;
-    veyra::log::info("screen-ui", std::format("start kind={} method={} fps={} cursor={} crop={},{},{},{} fill={} otherVirtualDesktop={}", int(value.kind), int(value.method),
-        value.fps, value.cursor, value.left, value.top, value.right, value.bottom, o.value("fill").toBool(), target->otherDesktop));
+    // Apply the dialog's processing-GPU choice (LS PreferredGpuId). DXGI still
+    // duplicates on the source monitor's adapter; when that differs from the
+    // processing GPU, ScreenCaptureSource bridges frames across.
+    impl_->applyComputeGpu();
+    const uint64_t processing = gfx::preferredAdapterLuid() ? gfx::preferredAdapterLuid() : impl_->computeLuid;
+    const bool cross = value.method == source::ScreenCaptureMethod::Duplication &&
+        target->displayAdapter && processing && target->displayAdapter != processing;
+    veyra::log::info("screen-ui", std::format(
+        "start kind={} method={} fps={} cursor={} crop={},{},{},{} fill={} otherVirtualDesktop={} processLuid={:016X} displayLuid={:016X} crossGpu={}",
+        int(value.kind), int(value.method), value.fps, value.cursor, value.left, value.top, value.right, value.bottom,
+        o.value("fill").toBool(), target->otherDesktop, processing, target->displayAdapter, cross));
     openSourceUri(value.uri(), wideOf(screenTargetLabel()), !cropPreview && o.value("fill").toBool());
     impl_->screenCropPreview = cropPreview;
     impl_->liveKind = QStringLiteral("screen");

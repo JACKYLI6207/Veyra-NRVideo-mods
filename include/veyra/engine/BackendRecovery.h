@@ -77,6 +77,13 @@ inline bool disableFailedBackend(EnhancementSettings& settings,FailedBackend bac
         if(settings.frameGenerationBackend==FrameGenerationBackend::Dlss)settings.multiplier=1;
         break;
     case FailedBackend::OpticalFlow:
+        // NVIDIA portable builds often omit FidelityFX OF. Fall back once to
+        // NVOF so VFG/NR stay up instead of multiplier=1. Do not bounce
+        // Nvidia→AMD (that would loop when AMD OF is also missing).
+        if(settings.opticalFlowBackend==OpticalFlowBackend::AmdFidelityFx){
+            settings.opticalFlowBackend=OpticalFlowBackend::Nvidia;
+            break;
+        }
         disableDlaa();
         settings.nr=false;settings.multiplier=1;
         // DLSS SR as the base or the second of a double SR.
